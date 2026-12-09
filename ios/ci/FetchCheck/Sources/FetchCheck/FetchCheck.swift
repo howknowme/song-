@@ -1,5 +1,6 @@
 import Foundation
 import YouTubeKit
+import AVFoundation
 
 // Usage: FetchCheck <link> [<link> …]
 // For each link: list the songs, then download the first ~512 KB of the first song's audio.
@@ -19,17 +20,12 @@ struct FetchCheck {
                 guard let first = c.items.first else { failures += 1; continue }
                 let (file, refined) = try await Resolver.audio(for: first)
                 print("audio: .\(file.ext) hls=\(file.hlsPlaylist) len=\(file.expectedLength ?? -1) → \(refined.artist) — \(refined.title) \(refined.source)")
-                var req = URLRequest(url: file.url)
-                req.setValue("bytes=0-524287", forHTTPHeaderField: "Range")
-                if file.hlsPlaylist {
-                    let text = try await HTTP.text(file.url)
-                    print("hls playlist lines: \(text.split(separator: "\n").count)")
-                } else {
-                    let (data, resp) = try await HTTP.session.data(for: req)
-                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                    print("download: HTTP \(code), \(data.count) bytes, head=\(data.prefix(8).map { String(format: "%02x", $0) }.joined())")
-                    if !(200..<300).contains(code) || data.count < 10_000 { failures += 1 }
-                }
+                let started = Date()
+                let (path, ext) = try await Downloader.fetch(file) { _ in }
+                let size = (try? FileManager.default.attributesOfItem(atPath: path.path)[.size] as? Int) ?? 0
+                let dur = try? await AVURLAsset(url: path).load(.duration).seconds
+                print("downloaded: .\(ext) \(size / 1024) KB in \(Int(Date().timeIntervalSince(started)))s, playable duration \(Int(dur ?? 0))s")
+                if size < 50_000 || (dur ?? 0) < 1 { failures += 1; print("TOO SMALL / NOT PLAYABLE") }
                 print("OK")
             } catch {
                 failures += 1
@@ -66,6 +62,8 @@ func diagnostics() async {
         } catch { print("yt \(id) failed: \(error)") }
     }
     if let hit = try? await YouTubeSource.search("Rick Astley Never Gonna Give You Up", duration: 213) {
-        print("search hit: \(hit)")
+        let local = (try? await YouTube(videoID: hit, methods: [.local]).streams) ?? []
+        let remote = (try? await YouTube(videoID: hit, methods: [.remote]).streams) ?? []
+        print("search hit: \(hit) — local streams \(local.count), remote streams \(remote.count)")
     } else { print("search: nothing") }
 }

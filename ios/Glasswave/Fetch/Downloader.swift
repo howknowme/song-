@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 // MARK: - File downloads (chunked, resumable-friendly, with progress)
@@ -5,7 +6,8 @@ import Foundation
 enum Downloader {
     private static let chunk = 4 * 1024 * 1024
 
-    static func fetch(_ file: AudioFile, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+    /// Downloads the file; returns its location and extension (videos come back as .m4a audio).
+    static func fetch(_ file: AudioFile, progress: @escaping @Sendable (Double) -> Void) async throws -> (URL, String) {
         let out = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + file.ext)
         FileManager.default.createFile(atPath: out.path, contents: nil)
         let handle = try FileHandle(forWritingTo: out)
@@ -15,6 +17,30 @@ enum Downloader {
             try await fetchHLS(file, into: handle, progress: progress)
         } else {
             try await fetchRanges(file, into: handle, progress: progress)
+        }
+        try? handle.close()
+        if file.extractAudio {
+            let audio = try await extractAudio(from: out)
+            try? FileManager.default.removeItem(at: out)
+            return (audio, "m4a")
+        }
+        return (out, file.ext)
+    }
+
+    /// Keeps only the sound of a video file, without re-encoding when possible.
+    static func extractAudio(from video: URL) async throws -> URL {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
+        let asset = AVURLAsset(url: video)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            throw FetchError.message("Не удалось достать звук из видео.")
+        }
+        session.outputURL = out
+        session.outputFileType = .m4a
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            session.exportAsynchronously { cont.resume() }
+        }
+        guard session.status == .completed else {
+            throw FetchError.message("Не удалось достать звук из видео: \(session.error?.localizedDescription ?? "ошибка")")
         }
         return out
     }

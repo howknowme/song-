@@ -11,8 +11,14 @@ enum SoundCloudSource {
     /// SoundCloud's public web client id, read from its own scripts (same approach as yt-dlp).
     static func clientID(refresh: Bool = false) async throws -> String {
         if !refresh, let id = await cache.get() { return id }
-        let html = try await HTTP.text(URL(string: "https://soundcloud.com/")!)
+        let html = try await HTTP.text(URL(string: "https://soundcloud.com/")!,
+                                       headers: ["User-Agent": HTTP.desktopUserAgent])
+        if let id = matches(#""(?:clientId|client_id)"\s*:\s*"([0-9a-zA-Z]{32})""#, in: html).first {
+            await cache.set(id)
+            return id
+        }
         let scripts = matches(#"<script[^>]+src="(https://a-v2\.sndcdn\.com/assets/[^"]+\.js)""#, in: html)
+            + matches(#"src="(https://m\.sndcdn\.com/_next/static/[^"]+\.js)""#, in: html)
         for src in scripts.reversed() {
             guard let url = URL(string: src), let js = try? await HTTP.text(url) else { continue }
             if let id = matches(#"client_id\s*[:=]\s*"([0-9a-zA-Z]{32})""#, in: js).first {

@@ -184,7 +184,7 @@ final class PhoneDownloader {
         do {
             let (file, item) = try await Resolver.audio(for: track.item)
             try Task.checkCancellation()
-            let tmp = try await Downloader.fetch(file) { [weak self] p in
+            let (tmp, ext) = try await Downloader.fetch(file) { [weak self] p in
                 Task { @MainActor in
                     self?.updateTrack(jobID, track.id) { t in
                         if t.status == .downloading { t.progress = 0.05 + p * 0.93 }
@@ -195,7 +195,7 @@ final class PhoneDownloader {
             guard let library else { throw FetchError.message("Медиатека недоступна.") }
             try await library.store(file: tmp, id: track.id, title: item.title, artist: item.artist,
                                     album: item.album, duration: item.duration, thumb: item.thumb,
-                                    ext: file.ext, jobID: jobID)
+                                    ext: ext, jobID: jobID)
             updateTrack(jobID, track.id) { t in
                 t.item = item
                 t.status = .done

@@ -166,18 +166,20 @@ enum YouTubeSource {
     // MARK: Audio stream
 
     static func audio(videoID: String, item: ResolvedItem, keepMetadata: Bool = false) async throws -> (AudioFile, ResolvedItem) {
-        let video = YouTube(videoID: videoID, methods: [.local, .remote])
-        let streams: [YouTubeKit.Stream]
-        do {
-            streams = try await video.streams
-        } catch {
+        var video = YouTube(videoID: videoID, methods: [.local])
+        var streams = (try? await video.streams) ?? []
+        // Local extraction sometimes returns nothing usable without failing: ask the remote extractor then.
+        if usable(streams) == nil {
+            let remote = YouTube(videoID: videoID, methods: [.remote])
+            if let more = try? await remote.streams, usable(more) != nil {
+                streams = more
+                video = remote
+            }
+        }
+        guard let picked = usable(streams) else {
             throw FetchError.message("YouTube не отдал это видео: оно недоступно, с ограничением по возрасту или YouTube что-то поменял.")
         }
-        let audio = streams.filterAudioOnly()
-        guard let stream = audio.filter({ $0.fileExtension == .m4a }).highestAudioBitrateStream()
-                ?? audio.filter({ $0.isNativelyPlayable }).highestAudioBitrateStream() else {
-            throw FetchError.message("У этого видео нет звуковой дорожки, которую может проиграть iPhone.")
-        }
+        let (stream, isVideo) = picked
         try await stream.waitUntilAvailable()
 
         var refined = item
@@ -190,7 +192,24 @@ enum YouTubeSource {
 
         let clen = URLComponents(url: stream.url, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "clen" })?.value.flatMap(Int.init)
+        if isVideo {
+            return (AudioFile(url: stream.url, ext: "mp4", expectedLength: clen, extractAudio: true), refined)
+        }
         let ext = stream.fileExtension == .m4a ? "m4a" : stream.fileExtension.rawValue
         return (AudioFile(url: stream.url, ext: ext, expectedLength: clen), refined)
+    }
+
+    /// Best audio-only AAC stream; failing that, the smallest video with sound (its audio is extracted later).
+    static func usable(_ streams: [YouTubeKit.Stream]) -> (YouTubeKit.Stream, Bool)? {
+        let audio = streams.filterAudioOnly()
+        if let s = audio.filter({ $0.fileExtension == .m4a }).highestAudioBitrateStream()
+            ?? audio.filter({ $0.isNativelyPlayable }).highestAudioBitrateStream() {
+            return (s, false)
+        }
+        if let s = streams.filterVideoAndAudio().filter({ $0.isNativelyPlayable && $0.fileExtension == .mp4 })
+            .lowestResolutionStream() {
+            return (s, true)
+        }
+        return nil
     }
 }
