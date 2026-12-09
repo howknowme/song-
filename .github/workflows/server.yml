@@ -1,0 +1,22 @@
+name: Server check
+
+on:
+  push:
+    paths: ["server/**", ".github/workflows/server.yml"]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install yt-dlp
+      - name: Compile and start
+        working-directory: server
+        run: |
+          python -m py_compile glasswave/server.py
+          python -m glasswave.server --port 8765 & sleep 3
+          curl -fsS localhost:8765/api/state | head -c 300
+          curl -fsS -o /dev/null localhost:8765/

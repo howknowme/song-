@@ -3,8 +3,8 @@
   "short_name": "Glasswave",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#120e24",
-  "theme_color": "#120e24",
+  "background_color": "#131416",
+  "theme_color": "#131416",
   "icons": [
     {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"},
     {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
