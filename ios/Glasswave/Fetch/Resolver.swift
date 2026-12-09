@@ -81,13 +81,20 @@ enum Resolver {
         case .soundcloud(let id):
             return try await SoundCloudSource.audio(trackID: id, item: item)
         case .search(let query):
-            guard let hit = try await YouTubeSource.search(query, duration: item.duration) else {
-                throw FetchError.message("Не нашёл эту песню на YouTube Music.")
+            let hits = try await YouTubeSource.candidates(query, duration: item.duration)
+            guard !hits.isEmpty else { throw FetchError.message("Не нашёл эту песню на YouTube Music.") }
+            var lastError: Error?
+            for hit in hits.prefix(4) {
+                var refined = item
+                refined.source = .youtube(hit)
+                do {
+                    let (file, _) = try await YouTubeSource.audio(videoID: hit, item: refined, keepMetadata: true)
+                    return (file, refined)  // keep Spotify's names and duration
+                } catch {
+                    lastError = error
+                }
             }
-            var refined = item
-            refined.source = .youtube(hit)
-            let (file, _) = try await YouTubeSource.audio(videoID: hit, item: refined, keepMetadata: true)
-            return (file, refined)
+            throw lastError ?? FetchError.message("Не нашёл эту песню на YouTube Music.")
         }
     }
 }

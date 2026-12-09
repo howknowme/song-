@@ -122,17 +122,31 @@ enum YouTubeSource {
 
     /// Best video id for a song: YouTube Music "Songs" first, regular YouTube as fallback.
     static func search(_ query: String, duration: Double?) async throws -> String? {
-        if let hit = try? await musicSearch(query, duration: duration) { return hit }
-        return try await webSearch(query, duration: duration)
+        try await candidates(query, duration: duration).first
     }
 
-    private static func pick(_ candidates: [(id: String, dur: Double?)], duration: Double?) -> String? {
-        guard let target = duration, target > 0 else { return candidates.first?.id }
-        let close = candidates.prefix(6).first { c in c.dur.map { abs($0 - target) <= 12 } ?? false }
-        return close?.id ?? candidates.first?.id
+    /// Video ids that likely are this song, best first (YouTube Music songs, then regular videos).
+    static func candidates(_ query: String, duration: Double?) async throws -> [String] {
+        let music = (try? await musicSearch(query, duration: duration)) ?? []
+        let web = (try? await webSearch(query, duration: duration)) ?? []
+        var seen = Set<String>()
+        // interleave so one unplayable kind of result doesn't hide the other
+        var out: [String] = []
+        for i in 0..<max(music.count, web.count) {
+            for list in [music, web] where i < list.count && seen.insert(list[i]).inserted { out.append(list[i]) }
+        }
+        return out
     }
 
-    private static func musicSearch(_ query: String, duration: Double?) async throws -> String? {
+    private static func rank(_ candidates: [(id: String, dur: Double?)], duration: Double?) -> [String] {
+        let top = Array(candidates.prefix(6))
+        guard let target = duration, target > 0 else { return top.map(\.id) }
+        let close = top.filter { c in c.dur.map { abs($0 - target) <= 12 } ?? false }
+        let rest = top.filter { c in !close.contains { $0.id == c.id } }
+        return (close + rest).map(\.id)
+    }
+
+    private static func musicSearch(_ query: String, duration: Double?) async throws -> [String] {
         let url = URL(string: "https://music.youtube.com/youtubei/v1/search?prettyPrint=false")!
         let resp = try await HTTP.postJSON(url, body: [
             "context": ["client": musicClient],
@@ -146,10 +160,10 @@ enum YouTubeSource {
             let dur = texts.lazy.compactMap { JSONWalk.seconds(fromClock: $0) }.first
             if !candidates.contains(where: { $0.id == id }) { candidates.append((id, dur)) }
         }
-        return pick(candidates, duration: duration)
+        return rank(candidates, duration: duration)
     }
 
-    private static func webSearch(_ query: String, duration: Double?) async throws -> String? {
+    private static func webSearch(_ query: String, duration: Double?) async throws -> [String] {
         let url = URL(string: "https://www.youtube.com/youtubei/v1/search?prettyPrint=false")!
         let resp = try await HTTP.postJSON(url, body: [
             "context": ["client": webClient], "query": query, "params": "EgIQAQ%3D%3D",  // videos only
@@ -160,7 +174,7 @@ enum YouTubeSource {
             let dur = JSONWalk.text(r["lengthText"]).flatMap(JSONWalk.seconds(fromClock:))
             candidates.append((id, dur))
         }
-        return pick(candidates, duration: duration)
+        return rank(candidates, duration: duration)
     }
 
     // MARK: Audio stream
@@ -190,8 +204,12 @@ enum YouTubeSource {
         if refined.title.isEmpty, let m = try? await video.metadata { refined.title = m.title }
         if refined.thumb == nil { refined.thumb = thumbnail(videoID) }
 
-        let clen = URLComponents(url: stream.url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first(where: { $0.name == "clen" })?.value.flatMap(Int.init)
+        let query = URLComponents(url: stream.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let clen = query.first(where: { $0.name == "clen" })?.value.flatMap(Int.init)
+        // YouTube's own duration (AVFoundation misreads it for DASH audio files)
+        if let dur = query.first(where: { $0.name == "dur" })?.value.flatMap(Double.init), dur > 0 {
+            refined.duration = dur
+        }
         if isVideo {
             return (AudioFile(url: stream.url, ext: "mp4", expectedLength: clen, extractAudio: true), refined)
         }
