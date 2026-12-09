@@ -62,8 +62,9 @@ xcrun simctl openurl "$UDID" "glasswave://add?url=http%3A%2F%2F127.0.0.1%3A9911%
 sleep 6
 JOBS_AFTER=$(curl -fsS localhost:8765/api/state | python3 -c "import json,sys;print(len(json.load(sys.stdin)['jobs']))")
 echo "jobs before/after URL-scheme share: $JOBS_BEFORE -> $JOBS_AFTER"
-test "$JOBS_AFTER" -gt "$JOBS_BEFORE"
 xcrun simctl io "$UDID" screenshot "$OUT/04b-after-share.png"
+xcrun simctl spawn "$UDID" log show --last 1m --style compact --predicate 'subsystem == "app.glasswave.ios"' 2>/dev/null | tail -20 || true
+if [ "$JOBS_AFTER" -le "$JOBS_BEFORE" ]; then echo "URL-SCHEME-SHARE: FAILED"; SHARE_FAILED=1; fi
 test -d "$APP/PlugIns/GlasswaveShare.appex" && echo "share extension embedded"
 # On-phone download (no computer involved): SoundCloud link through the same URL scheme
 xcrun simctl openurl "$UDID" "glasswave://add?url=https%3A%2F%2Fsoundcloud.com%2Fforss%2Fflickermood"
@@ -85,4 +86,7 @@ for f in "$OUT"/*.png; do
   echo "IMG:$n:$(base64 -i "$WORK/$n.jpg" | tr -d '\n')"
 done
 echo "----- server state"; cat "$OUT/server-state.txt" || true
+plutil -p "$APP/Info.plist" | grep -A4 CFBundleURLTypes || true
 echo "----- app log"; grep -iE "error|fault|glasswave" "$OUT/app.log" | tail -30 || true
+
+exit ${SHARE_FAILED:-0}

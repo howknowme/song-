@@ -1,4 +1,7 @@
+import OSLog
 import SwiftUI
+
+let appLog = Logger(subsystem: "app.glasswave.ios", category: "app")
 
 @main
 struct GlasswaveApp: App {
@@ -85,6 +88,7 @@ struct RootView: View {
 
     /// glasswave://add?url=https://…  (for Shortcuts and other apps)
     private func handle(_ url: URL) {
+        appLog.notice("open url: \(url.absoluteString, privacy: .public)")
         guard url.scheme?.lowercased() == "glasswave",
               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
         let items = comps.queryItems ?? []
@@ -102,7 +106,14 @@ struct RootView: View {
               let link = SharedConfig.firstLink(in: raw) else { return }
         let format = items.first(where: { $0.name == "format" })?.value ?? SharedConfig.format
         tab = 0
-        Task { _ = try? await phone.submit(link, format: format, server: server, prefer: preferred) }
+        Task {
+            do {
+                let dest = try await phone.submit(link, format: format, server: server, prefer: preferred)
+                appLog.notice("shared link → \(dest.rawValue, privacy: .public)")
+            } catch {
+                appLog.error("shared link failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     private var preferred: PhoneDownloader.Destination {
