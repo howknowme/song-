@@ -447,7 +447,8 @@ def humanize_error(e: Exception) -> str:
     if "ffmpeg" in low and "not found" in low:
         return "Не найден ffmpeg: sudo pacman -S ffmpeg"
     if "unable to connect to proxy" in low or "connection" in low and ("refused" in low or "failed" in low) \
-            or "name or service not known" in low or "timed out" in low:
+            or "name or service not known" in low or "nodename nor servname" in low \
+            or "temporary failure in name resolution" in low or "timed out" in low:
         return "Нет доступа к сайту. Проверьте интернет на компьютере (или VPN) и попробуйте снова."
     if "sign in to confirm" in low or "login required" in low or "sign in" in low:
         return "Сайт просит войти в аккаунт. Попробуйте другую ссылку или обновите yt-dlp."

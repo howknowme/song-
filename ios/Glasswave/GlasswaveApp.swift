@@ -49,6 +49,13 @@ struct RootView: View {
         .onAppear {
             player.artworkProvider = { [weak library] track in library?.artwork(for: track) }
             server.startPolling()
+            #if DEBUG
+            // CI screenshots: `-previewPlayer YES` starts the library and opens the full player.
+            if UserDefaults.standard.bool(forKey: "previewPlayer"), !library.tracks.isEmpty {
+                player.play(library.tracks)
+                player.showFullPlayer = UserDefaults.standard.bool(forKey: "previewFullPlayer")
+            }
+            #endif
         }
         .onChange(of: server.jobs) { _, jobs in
             if autoSave { library.autoSave(jobs: jobs, server: server) }

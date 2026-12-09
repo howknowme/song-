@@ -56,6 +56,10 @@ PAIR_ARGS="-server.base http://127.0.0.1:8765 -server.token $TOKEN"
 shot 0 02-downloads 20
 shot 1 03-library 5
 shot 2 04-settings 4
+PAIR_ARGS="$PAIR_ARGS -previewPlayer YES"
+shot 1 05-library-playing 5
+PAIR_ARGS="$PAIR_ARGS -previewFullPlayer YES"
+shot 1 06-now-playing 5
 curl -fsS localhost:8765/api/state | python3 -m json.tool | head -60 > "$OUT/server-state.txt" || true
 cp "$WORK/server.log" "$OUT/" || true
 xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "Glasswave"' --style compact 2>/dev/null | tail -80 > "$OUT/app.log" || true

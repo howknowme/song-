@@ -40,6 +40,7 @@ struct SettingsView: View {
                         ForEach(AudioFormat.all) { Text($0.label).tag($0.id) }
                     }
                     Toggle("Сохранять на iPhone автоматически", isOn: $autoSave)
+                        .tint(Palette.success)
                 } header: {
                     Text("Загрузка")
                 } footer: {

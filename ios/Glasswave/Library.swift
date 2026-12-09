@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Observation
 import UIKit
@@ -93,6 +94,11 @@ final class Library {
             try fm.moveItem(at: tmp, to: dest)
             let size = (try? fm.attributesOfItem(atPath: dest.path)[.size] as? Int) ?? track.size ?? 0
 
+            var duration = track.duration
+            if duration == nil, let d = try? await AVURLAsset(url: dest).load(.duration), d.seconds.isFinite, d.seconds > 0 {
+                duration = d.seconds
+            }
+
             var hasArt = false
             if let thumb = track.thumb ?? job.thumb, let thumbURL = URL(string: thumb),
                let fetched = try? await URLSession.shared.data(from: thumbURL),
@@ -103,7 +109,7 @@ final class Library {
 
             tracks.append(OfflineTrack(
                 id: track.id, title: track.displayTitle, artist: track.artist ?? "", album: track.album,
-                duration: track.duration, fileName: name, hasArtwork: hasArt, size: size,
+                duration: duration, fileName: name, hasArtwork: hasArt, size: size,
                 addedAt: Date(), jobID: job.id))
             persist()
         } catch {
