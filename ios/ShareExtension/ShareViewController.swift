@@ -12,6 +12,7 @@ final class ShareViewController: UIViewController {
         model.close = { [weak self] in
             self?.extensionContext?.completeRequest(returningItems: nil)
         }
+        model.openApp = { [weak self] url in self?.openContainingApp(url) ?? false }
 
         let host = UIHostingController(rootView: ShareView(model: model))
         host.view.backgroundColor = .clear
@@ -29,6 +30,23 @@ final class ShareViewController: UIViewController {
         let items = (extensionContext?.inputItems as? [NSExtensionItem]) ?? []
         Task { await model.load(from: items) }
     }
+
+    /// Share extensions have no public way to open their app; this walks the responder chain to UIApplication.
+    private func openContainingApp(_ url: URL) -> Bool {
+        let selector = NSSelectorFromString("openURL:options:completionHandler:")
+        var responder: UIResponder? = self
+        while let current = responder {
+            if current.isKind(of: NSClassFromString("UIApplication") ?? NSObject.self), current.responds(to: selector),
+               let imp = current.method(for: selector) {
+                typealias OpenURL = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
+                let open = unsafeBitCast(imp, to: OpenURL.self)
+                open(current, selector, url as NSURL, NSDictionary(), nil)
+                return true
+            }
+            responder = current.next
+        }
+        return false
+    }
 }
 
 @MainActor
@@ -41,6 +59,7 @@ final class ShareModel: ObservableObject {
     @Published var link: String?
     @Published var format: String = SharedConfig.format
     var close: (() -> Void)?
+    var openApp: ((URL) -> Bool)?
 
     var isPaired: Bool { SharedConfig.baseURL != nil }
 
@@ -49,27 +68,23 @@ final class ShareModel: ObservableObject {
         phase = link == nil ? .failed("В том, чем вы поделились, нет ссылки.") : .ready
     }
 
+    /// The app does the downloading (extensions are too limited for it): queue the link and open Glasswave.
     func send() {
         guard let link else { return }
         SharedConfig.defaults.set(format, forKey: SharedConfig.Key.format)
-        phase = .sending
-        Task {
-            do {
-                try await SharedConfig.send(url: link, format: format)
-                phase = .sent
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                try? await Task.sleep(for: .seconds(1.3))
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        // the link travels inside the URL, so this works even without a shared App Group
+        var c = URLComponents(string: "glasswave://add")!
+        c.queryItems = [URLQueryItem(name: "url", value: link), URLQueryItem(name: "format", value: format)]
+        if let url = c.url, openApp?(url) == true {
+            phase = .sent
+            Task {
+                try? await Task.sleep(for: .seconds(0.4))
                 close?()
-            } catch SharedConfig.SendError.rejected(let message) {
-                phase = .failed(message)
-            } catch SharedConfig.SendError.notPaired {
-                phase = .failed(SharedConfig.SendError.notPaired.localizedDescription)
-            } catch {
-                // computer away (phone not at home): keep the link, the app sends it later
-                SharedConfig.enqueue(link, format: format)
-                phase = .queued
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
             }
+        } else {
+            SharedConfig.enqueue(link, format: format)
+            phase = .queued
         }
     }
 
@@ -139,50 +154,39 @@ struct ShareView: View {
         .animation(.snappy, value: model.phase)
     }
 
+    private var isPairedForFormats: Bool {
+        model.isPaired && SharedConfig.defaults.string(forKey: "downloadOn") == "computer"
+    }
+
     @ViewBuilder
     private var content: some View {
         switch model.phase {
         case .reading:
             ProgressView().frame(maxWidth: .infinity)
         case .ready, .sending:
-            if !model.isPaired {
-                Text("Сначала откройте Glasswave и подключите компьютер по QR-коду.")
-                    .font(.subheadline)
-                    .foregroundStyle(Color(red: 0.95, green: 0.74, blue: 0.48))
-                if !SharedConfig.isGroupAvailable {
-                    Text("Если компьютер уже подключён, переустановите приложение через SideStore или AltStore: им нужен доступ к общей папке приложения (App Group).")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Picker("Формат", selection: $model.format) {
+            if isPairedForFormats {
+                Picker("Формат на компьютере", selection: $model.format) {
                     Text("AAC").tag("m4a")
                     Text("MP3").tag("mp3")
                     Text("FLAC").tag("flac")
                 }
                 .pickerStyle(.segmented)
-
-                Button(action: model.send) {
-                    HStack {
-                        if model.phase == .sending { ProgressView().tint(.black) }
-                        Text(model.phase == .sending ? "Отправляю…" : "Скачать")
-                    }
+            }
+            Button(action: model.send) {
+                Text("Скачать")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.black)
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .background(Color(white: 0.96), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .disabled(model.phase == .sending)
             }
+            .buttonStyle(.plain)
         case .sent:
-            Label("Отправлено на компьютер. Песня сохранится в iPhone, когда откроете Glasswave.",
-                  systemImage: "checkmark.circle.fill")
+            Label("Открываю Glasswave…", systemImage: "checkmark.circle.fill")
                 .font(.subheadline)
                 .foregroundStyle(Color(red: 0.62, green: 0.82, blue: 0.72))
         case .queued:
-            Label("Компьютер сейчас недоступен. Ссылка сохранена и отправится сама, когда он будет на связи и вы откроете Glasswave.",
-                  systemImage: "tray.and.arrow.up.fill")
+            Label("Ссылка сохранена. Откройте Glasswave — песня начнёт скачиваться сразу.",
+                  systemImage: "tray.and.arrow.down.fill")
                 .font(.subheadline)
             Button("Готово") { model.close?() }
                 .buttonStyle(.bordered)

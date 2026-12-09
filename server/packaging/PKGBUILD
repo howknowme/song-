@@ -9,7 +9,7 @@ depends=('python' 'yt-dlp' 'ffmpeg' 'curl' 'xdg-utils')
 optdepends=('chromium: app window with real glass refraction'
             'python-mutagen: embed covers into m4a/opus'
             'qrencode: QR code for connecting iPhone'
-            'spotdl: Spotify links (AUR)')
+            )
 source=()
 package() {
   local src="$startdir/.."

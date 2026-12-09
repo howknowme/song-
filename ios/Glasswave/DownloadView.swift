@@ -2,59 +2,85 @@ import SwiftUI
 
 struct DownloadView: View {
     @Environment(Server.self) private var server
+    @Environment(PhoneDownloader.self) private var phone
     @AppStorage(SharedConfig.Key.format, store: SharedConfig.defaults) private var format = "m4a"
+    @AppStorage("downloadOn", store: SharedConfig.defaults) private var downloadOn = PhoneDownloader.Destination.phone.rawValue
     @State private var link = ""
     @State private var sending = false
     @State private var message: String?
-    @State private var path: [String] = []
+    @State private var path: [Route] = []
     @FocusState private var focused: Bool
+
+    enum Route: Hashable { case computer(String), phone(String) }
+
+    private var usesComputer: Bool { downloadOn == "computer" && server.isConfigured }
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if !server.isConfigured {
-                        ConnectCard()
-                    } else {
-                        linkField
+                    linkField
+                    if usesComputer {
                         Picker("Формат", selection: $format) {
                             ForEach(AudioFormat.all) { Text($0.label).tag($0.id) }
                         }
                         .pickerStyle(.segmented)
+                    }
 
-                        if server.pendingCount > 0 {
-                            Label("Ждут отправки на компьютер: \(server.pendingCount). Отправятся сами, когда он будет на связи.",
-                                  systemImage: "tray.and.arrow.up")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        if let message {
-                            Label(message, systemImage: "exclamationmark.circle")
-                                .font(.footnote)
-                                .foregroundStyle(Palette.warning)
-                        } else if case .offline(let reason) = server.status {
-                            Label(reason, systemImage: "wifi.slash")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text("YouTube, YouTube Music, SoundCloud, Bandcamp, VK и сотни других сайтов. Готовые песни сохраняются в iPhone и играют без интернета.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
+                    if server.pendingCount > 0 {
+                        Label("Ждут отправки на компьютер: \(server.pendingCount). Отправятся сами, когда он будет на связи.",
+                              systemImage: "tray.and.arrow.up")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let message {
+                        Label(message, systemImage: "exclamationmark.circle")
+                            .font(.footnote)
+                            .foregroundStyle(Palette.warning)
+                    } else {
+                        Text(hint)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
 
-                        if server.jobs.isEmpty {
-                            EmptyState(symbol: "arrow.down",
-                                       title: "Здесь появятся загрузки",
-                                       message: "Скопируйте ссылку на песню или плейлист и нажмите кнопку вставки.")
-                        } else {
-                            LazyVStack(spacing: 10) {
-                                ForEach(server.jobs) { job in
-                                    JobRow(job: job)
-                                        .contentShape(Rectangle())
-                                        .onTapGesture { if !job.tracks.isEmpty { path.append(job.id) } }
-                                }
+                    if phone.jobs.isEmpty && server.jobs.isEmpty {
+                        EmptyState(symbol: "arrow.down",
+                                   title: "Здесь появятся загрузки",
+                                   message: "Скопируйте ссылку на песню или плейлист и нажмите кнопку вставки. Или в YouTube, Spotify, SoundCloud нажмите «Поделиться» → Glasswave.")
+                    }
+
+                    if !phone.jobs.isEmpty {
+                        LazyVStack(spacing: 10) {
+                            ForEach(phone.jobs) { job in
+                                PhoneJobRow(job: job)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { if !job.tracks.isEmpty { path.append(.phone(job.id)) } }
+                                    .contextMenu {
+                                        Button(role: .destructive) { phone.remove(job.id) } label: {
+                                            Label("Убрать из списка", systemImage: "xmark")
+                                        }
+                                    }
                             }
-                            .padding(.top, 8)
+                        }
+                        .padding(.top, 8)
+                    }
+
+                    if server.isConfigured && !server.jobs.isEmpty {
+                        HStack {
+                            Text("На компьютере").font(.headline)
+                            Spacer()
+                            if case .offline = server.status {
+                                Label("не в сети", systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.top, 14)
+                        .padding(.horizontal, 4)
+                        LazyVStack(spacing: 10) {
+                            ForEach(server.jobs) { job in
+                                JobRow(job: job)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { if !job.tracks.isEmpty { path.append(.computer(job.id)) } }
+                            }
                         }
                     }
                 }
@@ -64,9 +90,27 @@ struct DownloadView: View {
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await server.refresh() }
             .navigationTitle("Скачать")
-            .navigationDestination(for: String.self) { JobDetailView(jobID: $0) }
+            .toolbar {
+                if phone.jobs.contains(where: { $0.status == .done && $0.failedCount == 0 }) {
+                    Button("Очистить") { withAnimation { phone.clearFinished() } }
+                }
+            }
+            .navigationDestination(for: Route.self) { route in
+                switch route {
+                case .computer(let id): JobDetailView(jobID: id)
+                case .phone(let id): PhoneJobDetailView(jobID: id)
+                }
+            }
             .screen()
         }
+    }
+
+    private var hint: String {
+        if usesComputer {
+            return "Скачивает компьютер: YouTube, SoundCloud, Bandcamp, VK и сотни других сайтов. Песни потом сохраняются в iPhone."
+        }
+        return "iPhone скачивает сам: YouTube, YouTube Music, SoundCloud и Spotify. Песни играют без интернета."
+            + (server.isConfigured ? " Ссылки с других сайтов уйдут на компьютер." : "")
     }
 
     private var linkField: some View {
@@ -110,22 +154,26 @@ struct DownloadView: View {
     }
 
     private func send() {
-        let url = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = SharedConfig.firstLink(in: link) ?? link.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !url.isEmpty, !sending else { return }
         sending = true
         message = nil
         Task {
             defer { sending = false }
             do {
-                try await server.add(url: url, format: format)
+                let prefer: PhoneDownloader.Destination = usesComputer ? .computer : .phone
+                _ = try await phone.submit(url, format: format, server: server, prefer: prefer)
                 link = ""
                 focused = false
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch let error as ServerError {
+                message = error.localizedDescription
             } catch {
-                message = Server.describe(error)
+                message = PhoneDownloader.describe(error)
             }
         }
     }
+
 }
 
 struct JobRow: View {

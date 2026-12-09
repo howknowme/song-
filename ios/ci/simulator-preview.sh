@@ -65,6 +65,10 @@ echo "jobs before/after URL-scheme share: $JOBS_BEFORE -> $JOBS_AFTER"
 test "$JOBS_AFTER" -gt "$JOBS_BEFORE"
 xcrun simctl io "$UDID" screenshot "$OUT/04b-after-share.png"
 test -d "$APP/PlugIns/GlasswaveShare.appex" && echo "share extension embedded"
+# On-phone download (no computer involved): SoundCloud link through the same URL scheme
+xcrun simctl openurl "$UDID" "glasswave://add?url=https%3A%2F%2Fsoundcloud.com%2Fforss%2Fflickermood"
+sleep 25
+xcrun simctl io "$UDID" screenshot "$OUT/04c-phone-download.png"
 PAIR_ARGS="$PAIR_ARGS -previewPlayer YES"
 shot 1 05-library-playing 5
 PAIR_ARGS="$PAIR_ARGS -previewFullPlayer YES"

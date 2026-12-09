@@ -20,3 +20,22 @@ jobs:
           python -m glasswave.server --port 8765 & sleep 3
           curl -fsS localhost:8765/api/state | head -c 300
           curl -fsS -o /dev/null localhost:8765/
+
+      - name: Real links (Spotify → YouTube, SoundCloud)
+        continue-on-error: true
+        working-directory: server
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          for u in "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT" "https://soundcloud.com/forss/flickermood"; do
+            curl -fsS -XPOST localhost:8765/api/jobs -d "{\"url\":\"$u\"}" >/dev/null
+          done
+          for i in $(seq 1 30); do
+            sleep 5
+            busy=$(curl -fsS localhost:8765/api/state | python -c "import json,sys;print(sum(j['status'] in ('queued','fetching','downloading') for j in json.load(sys.stdin)['jobs']))")
+            [ "$busy" = "0" ] && break
+          done
+          curl -fsS localhost:8765/api/state | python -c "
+          import json,sys
+          for j in json.load(sys.stdin)['jobs']:
+              print(j['status'], '|', j['title'], '|', j['artist'], '|', j['error'])
+              for t in j['tracks']: print('   ', t['status'], t['artist'], '-', t['title'], t.get('size'), t.get('error'))"

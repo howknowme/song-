@@ -385,8 +385,7 @@
     const ok = (b, yes, no) => `<span class="val" style="color:${b ? "var(--mint)" : "var(--amber)"}">${b ? yes : no}</span>`;
     $("#sysInfo").innerHTML = `
       <div class="row"><span>yt-dlp</span>${ok(s.ytdlp, esc(s.ytdlp), "не установлен")}</div>
-      <div class="row"><span>ffmpeg</span>${ok(s.ffmpeg, "есть", "не установлен")}</div>
-      <div class="row"><span>spotdl (Spotify)</span>${ok(s.spotdl, "есть", "не установлен")}</div>`;
+      <div class="row"><span>ffmpeg</span>${ok(s.ffmpeg, "есть", "не установлен")}</div>`;
   }
   async function saveSetting(patch, msg = "Сохранено") {
     try { state.settings = await api("/api/settings", patch); renderSettings(); toast(msg); } catch (err) { toast(err.message); }

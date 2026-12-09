@@ -7,6 +7,7 @@ struct SettingsView: View {
     @Environment(Player.self) private var player
     @AppStorage(SharedConfig.Key.format, store: SharedConfig.defaults) private var format = "m4a"
     @AppStorage("autoSave") private var autoSave = true
+    @AppStorage("downloadOn", store: SharedConfig.defaults) private var downloadOn = PhoneDownloader.Destination.phone.rawValue
     @State private var scanning = false
     @State private var confirmWipe = false
     @State private var confirmDisconnect = false
@@ -14,6 +15,19 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Picker("Кто скачивает", selection: $downloadOn) {
+                        Text("Сам iPhone").tag(PhoneDownloader.Destination.phone.rawValue)
+                        Text("Компьютер").tag(PhoneDownloader.Destination.computer.rawValue)
+                    }
+                } header: {
+                    Text("Скачивание")
+                } footer: {
+                    Text(downloadOn == "computer" && server.isConfigured
+                         ? "Компьютер умеет больше сайтов и конвертирует в MP3 или FLAC. Песни с YouTube, SoundCloud и Spotify iPhone скачает сам, если компьютер не в сети."
+                         : "iPhone сам скачивает песни с YouTube, YouTube Music, SoundCloud и Spotify — компьютер не нужен. Ссылки с других сайтов уйдут на компьютер, если он подключён.")
+                }
+
                 Section {
                     if server.isConfigured {
                         LabeledContent("Компьютер") {
@@ -30,13 +44,13 @@ struct SettingsView: View {
                         PairPasteButton()
                     }
                 } header: {
-                    Text("Компьютер с Glasswave")
+                    Text("Компьютер с Glasswave (необязательно)")
                 } footer: {
                     if case .offline(let reason) = server.status { Text(reason) }
                 }
 
                 Section {
-                    Picker("Формат", selection: $format) {
+                    Picker("Формат на компьютере", selection: $format) {
                         ForEach(AudioFormat.all) { Text($0.label).tag($0.id) }
                     }
                     Toggle("Сохранять на iPhone автоматически", isOn: $autoSave)

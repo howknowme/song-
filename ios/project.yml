@@ -11,6 +11,11 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""
     DEVELOPMENT_LANGUAGE: ru
+packages:
+  YouTubeKit:
+    url: https://github.com/alexeichhorn/YouTubeKit
+    from: "0.4.9"
+
 targets:
   Glasswave:
     type: application
@@ -20,6 +25,7 @@ targets:
       - path: Shared
     dependencies:
       - target: GlasswaveShare
+      - package: YouTubeKit
     entitlements:
       path: Glasswave/Glasswave.entitlements
       properties:

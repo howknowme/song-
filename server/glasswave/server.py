@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import mimetypes
 import os
 import secrets
@@ -16,6 +17,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.request
 import uuid
 import zipfile
 from http import HTTPStatus
@@ -78,7 +80,7 @@ class Config:
             "embed_cover": self.embed_cover,
             "parallel": self.parallel,
             "formats": {k: v["label"] for k, v in FORMATS.items()},
-            "spotdl": shutil.which("spotdl") is not None,
+            "spotdl": True,  # Spotify is handled natively now (song list from Spotify, audio from YouTube)
             "ffmpeg": shutil.which("ffmpeg") is not None,
             "ytdlp": yt_dlp.version.__version__ if yt_dlp else None,
         }
@@ -235,8 +237,9 @@ class Store:
                 job["status"] = "fetching"
             self.touch()
             try:
-                if "spotify.com" in urlparse(job["url"]).netloc:
-                    self._run_spotdl(job)
+                host = urlparse(job["url"]).netloc.lower()
+                if host.endswith("spotify.com") or host == "spotify.link":
+                    self._run_spotify(job)
                 else:
                     self._run_ytdlp(job)
             except Cancelled:
@@ -287,14 +290,16 @@ class Store:
                     })
             job["status"] = "downloading"
         self.touch()
+        self._download_tracks(job, folder, single_info=None if is_list else info)
 
+    def _download_tracks(self, job: dict, folder: Path, single_info: dict | None) -> None:
         failed = 0
         for t in job["tracks"]:
             if t["status"] == "done" and t.get("file") and Path(t["file"]).exists():
                 continue
             self._check(job)
             try:
-                self._download_one(job, t, folder, single_info=None if is_list else info)
+                self._download_one(job, t, folder, single_info=single_info)
             except Cancelled:
                 with self.lock:
                     t["status"] = "cancelled"
@@ -340,7 +345,8 @@ class Store:
         opts = {
             "quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True,
             "format": "bestaudio[ext=m4a]/bestaudio/best",
-            "outtmpl": str(folder / "%(artist,creator,uploader&{} - |)s%(track,title)s.%(ext)s"),
+            "outtmpl": str(folder / (t["name"].replace("%", "%%") + ".%(ext)s" if t.get("name")
+                                     else "%(artist,creator,uploader&{} - |)s%(track,title)s.%(ext)s")),
             "restrictfilenames": False, "windowsfilenames": True,
             "progress_hooks": [hook], "postprocessor_hooks": [pp_hook],
             "postprocessors": pps, "writethumbnail": False,
@@ -364,7 +370,7 @@ class Store:
             else:
                 raise
 
-        if info.get("entries"):  # some extractors still wrap the single track
+        if info.get("entries"):  # search results and some extractors wrap the single track
             info = next((e for e in info["entries"] if e), info)
         path = None
         for rd in info.get("requested_downloads") or []:
@@ -372,13 +378,14 @@ class Store:
         if not path or not Path(path).exists():
             raise RuntimeError("Файл не появился после конвертации — проверьте, что установлен ffmpeg.")
         with self.lock:
-            t.update({
-                "status": "done", "progress": 1.0, "file": path, "size": Path(path).stat().st_size,
-                "title": info.get("track") or info.get("title") or t["title"],
-                "artist": info.get("artist") or info.get("creator") or info.get("uploader") or t["artist"],
-                "album": info.get("album"), "duration": info.get("duration") or t["duration"],
-                "thumb": best_thumb(info) or t["thumb"], "speed": None,
-            })
+            t.update({"status": "done", "progress": 1.0, "file": path, "size": Path(path).stat().st_size, "speed": None})
+            if not t.get("name"):  # Spotify tracks keep Spotify's names and cover
+                t.update({
+                    "title": info.get("track") or info.get("title") or t["title"],
+                    "artist": info.get("artist") or info.get("creator") or info.get("uploader") or t["artist"],
+                    "album": info.get("album"), "duration": info.get("duration") or t["duration"],
+                    "thumb": best_thumb(info) or t["thumb"],
+                })
             if single_info is not None:
                 job["title"], job["artist"] = t["title"], t["artist"]
 
@@ -387,52 +394,94 @@ class Store:
         with yt_dlp.YoutubeDL(opts) as ydl:
             return ydl.extract_info(url, download=True)
 
-    def _run_spotdl(self, job: dict) -> None:
-        exe = shutil.which("spotdl")
-        if not exe:
-            raise RuntimeError("Для ссылок Spotify нужен spotdl: yay -S spotdl (или pipx install spotdl).")
+    def _run_spotify(self, job: dict) -> None:
+        """Spotify audio is DRM-protected: read the song list from Spotify, download each song from YouTube."""
+        if yt_dlp is None:
+            raise RuntimeError("Не установлен yt-dlp: sudo pacman -S yt-dlp")
+        sp = spotify_tracks(job["url"])
+        self._check(job)
+        if not sp["items"]:
+            raise RuntimeError("Spotify не отдал список песен. Проверьте, что плейлист открытый.")
         music = Path(self.cfg.music_dir).expanduser()
-        folder = music / "Spotify"
+        folder = music / (safe_name(sp["title"]) if sp["is_list"] else "Синглы")
         folder.mkdir(parents=True, exist_ok=True)
-        before = {p for p in folder.rglob("*") if p.suffix in AUDIO_EXT}
-        fmt = job["format"] if job["format"] in ("mp3", "m4a", "opus", "flac") else "mp3"
         with self.lock:
-            job.update(status="downloading", kind="playlist", folder=str(folder),
-                       title="Spotify", artist="spotdl подбирает треки")
+            job.update(kind="playlist" if sp["is_list"] else "track", title=sp["title"],
+                       artist=sp["artist"] or "Spotify", thumb=sp["image"], folder=str(folder))
+            if not job["tracks"]:
+                for it in sp["items"]:
+                    query = f'{it["artist"]} - {it["title"]}'
+                    job["tracks"].append({
+                        "id": uuid.uuid4().hex[:12], "job": job["id"], "src": f"ytsearch1:{query} audio",
+                        "name": safe_name(query), "title": it["title"], "artist": it["artist"],
+                        "album": sp["title"] if sp["kind"] == "album" else None,
+                        "thumb": sp["image"], "duration": it["duration"],
+                        "status": "queued", "progress": 0.0, "file": None, "size": None,
+                    })
+            job["status"] = "downloading"
         self.touch()
-        proc = subprocess.Popen(
-            [exe, "download", job["url"], "--format", fmt, "--output",
-             str(folder / "{list-name}/{artists} - {title}.{output-ext}")],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        assert proc.stdout
-        for line in proc.stdout:
-            if job["id"] in self.cancel:
-                proc.terminate()
-                raise Cancelled()
-            line = line.strip()
-            if line:
-                with self.lock:
-                    job["artist"] = line[:140]
-                self.touch()
-        proc.wait()
-        new = sorted(p for p in folder.rglob("*") if p.suffix in AUDIO_EXT and p not in before)
-        with self.lock:
-            for p in new:
-                artist, _, title = p.stem.partition(" - ")
-                job["tracks"].append({
-                    "id": uuid.uuid4().hex[:12], "job": job["id"], "src": job["url"],
-                    "title": title or p.stem, "artist": artist if title else "", "thumb": None,
-                    "duration": None, "status": "done", "progress": 1.0, "file": str(p),
-                    "size": p.stat().st_size,
-                })
-            if new:
-                job["title"] = new[0].parent.name if len(new) > 1 else job["tracks"][-1]["title"]
-                job["artist"] = f"{len(new)} трек(ов) через spotdl"
-                job["kind"] = "playlist" if len(new) > 1 else "track"
-                job["status"] = "done"
-            else:
-                job["status"] = "error"
-                job["error"] = "spotdl ничего не скачал. Проверьте ссылку или обновите spotdl."
+        self._download_tracks(job, folder, single_info=None)
+
+
+SPOTIFY_RE = re.compile(r"open\.spotify\.com/(?:intl-[a-z]{2}(?:-[A-Za-z]{2})?/)?(?:embed/)?"
+                        r"(track|album|playlist|artist)/([A-Za-z0-9]{10,})")
+
+
+def _http_get(url: str) -> tuple[str, str]:
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36",
+        "Accept-Language": "ru,en;q=0.8"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read().decode("utf-8", "replace"), r.geturl()
+
+
+def _walk(node, key):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == key:
+                yield v
+            yield from _walk(v, key)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _walk(v, key)
+
+
+def spotify_tracks(url: str) -> dict:
+    m = SPOTIFY_RE.search(url)
+    if not m:  # spotify.link short link
+        body, final = _http_get(url)
+        m = SPOTIFY_RE.search(final) or SPOTIFY_RE.search(body)
+    if not m:
+        raise RuntimeError("Это ссылка Spotify, но не на песню, альбом или плейлист.")
+    kind, sid = m.group(1), m.group(2)
+    html, _ = _http_get(f"https://open.spotify.com/embed/{kind}/{sid}")
+    mm = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', html, re.S)
+    if not mm:
+        raise RuntimeError("Spotify не отдал список песен. Проверьте, что плейлист открытый.")
+    entity = next(_walk(json.loads(mm.group(1)), "entity"), None) or {}
+
+    images = []
+    for key in ("visualIdentity", "coverArt", "images"):
+        for group in list(_walk(entity.get(key, {}), "image")) + list(_walk(entity.get(key, {}), "sources")) + \
+                [entity.get(key) if isinstance(entity.get(key), list) else []]:
+            for img in group if isinstance(group, list) else []:
+                if isinstance(img, dict) and img.get("url"):
+                    images.append((img.get("maxWidth") or img.get("width") or 0, img["url"]))
+    image = max(images)[1] if images else None
+
+    def clean(x):
+        return (x or "").replace("\u00a0", " ").strip()
+
+    if entity.get("trackList"):
+        items = [{"title": t.get("title", ""), "artist": clean(t.get("subtitle")),
+                  "duration": (t.get("duration") or 0) / 1000 or None}
+                 for t in entity["trackList"] if t.get("title")]
+        return {"kind": kind, "is_list": True, "title": entity.get("name") or entity.get("title") or "Spotify",
+                "artist": clean(entity.get("subtitle")), "image": image, "items": items}
+    title = entity.get("name") or entity.get("title") or ""
+    artists = ", ".join(a.get("name", "") for a in entity.get("artists") or []) or clean(entity.get("subtitle"))
+    items = [{"title": title, "artist": artists, "duration": (entity.get("duration") or 0) / 1000 or None}] if title else []
+    return {"kind": kind, "is_list": False, "title": title, "artist": artists, "image": image, "items": items}
 
 
 def humanize_error(e: Exception) -> str:

@@ -88,33 +88,44 @@ final class Library {
                     if self?.saving[id] != nil { self?.saving[id] = p }
                 }
             }
-            let fm = FileManager.default
-            let name = uniqueFileName(base: Self.baseName(track), ext: track.fileExtension)
-            let dest = Self.musicDirectory.appendingPathComponent(name)
-            try fm.moveItem(at: tmp, to: dest)
-            let size = (try? fm.attributesOfItem(atPath: dest.path)[.size] as? Int) ?? track.size ?? 0
-
-            var duration = track.duration
-            if duration == nil, let d = try? await AVURLAsset(url: dest).load(.duration), d.seconds.isFinite, d.seconds > 0 {
-                duration = d.seconds
-            }
-
-            var hasArt = false
-            if let thumb = track.thumb ?? job.thumb, let thumbURL = URL(string: thumb),
-               let fetched = try? await URLSession.shared.data(from: thumbURL),
-               let image = UIImage(data: fetched.0),
-               let jpeg = Self.squareThumbnail(image).jpegData(compressionQuality: 0.85) {
-                hasArt = (try? jpeg.write(to: Self.artworkURL(for: track.id))) != nil
-            }
-
-            tracks.append(OfflineTrack(
-                id: track.id, title: track.displayTitle, artist: track.artist ?? "", album: track.album,
-                duration: duration, fileName: name, hasArtwork: hasArt, size: size,
-                addedAt: Date(), jobID: job.id))
-            persist()
+            try await store(file: tmp, id: track.id, title: track.displayTitle, artist: track.artist ?? "",
+                            album: track.album, duration: track.duration, thumb: track.thumb ?? job.thumb,
+                            ext: track.fileExtension, jobID: job.id)
         } catch {
             failed[track.id] = Server.describe(error)
         }
+    }
+
+    /// Moves a downloaded audio file into the library (used by both computer and on-phone downloads).
+    @discardableResult
+    func store(file tmp: URL, id: String, title: String, artist: String, album: String?, duration: Double?,
+               thumb: String?, ext: String, jobID: String?) async throws -> OfflineTrack {
+        let fm = FileManager.default
+        let name = uniqueFileName(base: Self.baseName(artist: artist, title: title), ext: ext)
+        let dest = Self.musicDirectory.appendingPathComponent(name)
+        try fm.moveItem(at: tmp, to: dest)
+        let size = (try? fm.attributesOfItem(atPath: dest.path)[.size] as? Int) ?? 0
+
+        var duration = duration
+        if duration == nil, let d = try? await AVURLAsset(url: dest).load(.duration), d.seconds.isFinite, d.seconds > 0 {
+            duration = d.seconds
+        }
+
+        var hasArt = false
+        if let thumb, let thumbURL = URL(string: thumb),
+           let fetched = try? await URLSession.shared.data(from: thumbURL),
+           let image = UIImage(data: fetched.0),
+           let jpeg = Self.squareThumbnail(image).jpegData(compressionQuality: 0.85) {
+            hasArt = (try? jpeg.write(to: Self.artworkURL(for: id))) != nil
+        }
+
+        let track = OfflineTrack(id: id, title: title.isEmpty ? "Без названия" : title, artist: artist, album: album,
+                                 duration: duration, fileName: name, hasArtwork: hasArt, size: size,
+                                 addedAt: Date(), jobID: jobID)
+        tracks.removeAll { $0.id == id }
+        tracks.append(track)
+        persist()
+        return track
     }
 
     func retryFailed() { failed.removeAll() }
@@ -140,8 +151,8 @@ final class Library {
         try? data.write(to: Self.indexFile, options: .atomic)
     }
 
-    private static func baseName(_ t: Track) -> String {
-        let raw = (t.artist?.isEmpty == false ? "\(t.artist!) - " : "") + t.displayTitle
+    private static func baseName(artist: String, title: String) -> String {
+        let raw = (artist.isEmpty ? "" : "\(artist) - ") + (title.isEmpty ? "Трек" : title)
         let bad = CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.controlCharacters)
         let cleaned = raw.components(separatedBy: bad).joined(separator: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines)

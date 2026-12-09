@@ -5,6 +5,7 @@ struct GlasswaveApp: App {
     @State private var server = Server()
     @State private var library = Library()
     @State private var player = Player()
+    @State private var phone = PhoneDownloader()
 
     var body: some Scene {
         WindowGroup {
@@ -12,6 +13,7 @@ struct GlasswaveApp: App {
                 .environment(server)
                 .environment(library)
                 .environment(player)
+                .environment(phone)
                 .preferredColorScheme(.dark)
                 .tint(Palette.ink)
         }
@@ -22,7 +24,9 @@ struct RootView: View {
     @Environment(Server.self) private var server
     @Environment(Library.self) private var library
     @Environment(Player.self) private var player
+    @Environment(PhoneDownloader.self) private var phone
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("downloadOn", store: SharedConfig.defaults) private var downloadOn = PhoneDownloader.Destination.phone.rawValue
     @AppStorage("autoSave") private var autoSave = true
     @AppStorage("tab") private var tab = 0
 
@@ -31,7 +35,7 @@ struct RootView: View {
         TabView(selection: $tab) {
             DownloadView()
                 .tabItem { Label("Скачать", systemImage: "arrow.down.circle") }
-                .badge(server.jobs.filter(\.isActive).count)
+                .badge(server.jobs.filter(\.isActive).count + phone.jobs.filter(\.isActive).count)
                 .tag(0)
             LibraryView()
                 .tabItem { Label("Медиатека", systemImage: "music.note.list") }
@@ -48,7 +52,10 @@ struct RootView: View {
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: player.current?.id)
         .onAppear {
             player.artworkProvider = { [weak library] track in library?.artwork(for: track) }
+            phone.library = library
+            phone.resumeInterrupted()
             server.startPolling()
+            processPending()
             #if DEBUG
             // CI screenshots: `-previewPlayer YES` starts the library and opens the full player.
             if UserDefaults.standard.bool(forKey: "previewPlayer"), !library.tracks.isEmpty {
@@ -57,6 +64,9 @@ struct RootView: View {
             }
             #endif
         }
+        .onChange(of: server.status) { _, status in
+            if status == .online, server.pendingCount > 0 { processPending() }
+        }
         .onChange(of: server.jobs) { _, jobs in
             if autoSave { library.autoSave(jobs: jobs, server: server) }
         }
@@ -64,7 +74,7 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             // No polling in the background; the player keeps working offline.
             if phase == .active {
-                server.reloadPending()
+                processPending()
                 server.startPolling()
                 if autoSave { library.autoSave(jobs: server.jobs, server: server) }
             } else if phase == .background {
@@ -78,6 +88,11 @@ struct RootView: View {
         guard url.scheme?.lowercased() == "glasswave",
               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
         let items = comps.queryItems ?? []
+        if url.host() == "pending" {
+            tab = 0
+            processPending()
+            return
+        }
         if url.host() == "pair", let link = items.first(where: { $0.name == "link" })?.value {
             server.configure(pairLink: link)
             return
@@ -87,6 +102,25 @@ struct RootView: View {
               let link = SharedConfig.firstLink(in: raw) else { return }
         let format = items.first(where: { $0.name == "format" })?.value ?? SharedConfig.format
         tab = 0
-        Task { _ = await server.submitShared(link, format: format) }
+        Task { _ = try? await phone.submit(link, format: format, server: server, prefer: preferred) }
+    }
+
+    private var preferred: PhoneDownloader.Destination {
+        PhoneDownloader.Destination(rawValue: downloadOn) ?? .phone
+    }
+
+    /// Links shared from other apps (Share → Glasswave) wait in a shared queue until the app opens.
+    private func processPending() {
+        let queue = SharedConfig.pending
+        server.reloadPending()
+        guard !queue.isEmpty else { return }
+        SharedConfig.setPending([])
+        server.reloadPending()
+        Task {
+            for item in queue {
+                _ = try? await phone.submit(item.url, format: item.format, server: server, prefer: preferred)
+            }
+            server.reloadPending()
+        }
     }
 }

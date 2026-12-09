@@ -88,3 +88,25 @@ jobs:
         with:
           name: simulator-screenshots
           path: ios/screenshots
+
+  fetch-check:
+    # Runs the iPhone's own downloaders (YouTube, SoundCloud, Spotify) on a Mac against real sites.
+    runs-on: macos-15
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+      - name: Build and run
+        working-directory: ios/ci/FetchCheck
+        run: |
+          cp ../../Glasswave/Fetch/*.swift Sources/FetchCheck/
+          swift build -c release 2>&1 | grep -E "error|warning: .*(Sendable|isolated)|Compiling|Build complete" | tail -30
+          .build/release/FetchCheck \
+            "https://soundcloud.com/forss/flickermood" \
+            "https://soundcloud.com/forss/sets/soulhack" \
+            "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT" \
+            "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy" \
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw" \
+            "https://music.youtube.com/watch?v=dQw4w9WgXcQ"
