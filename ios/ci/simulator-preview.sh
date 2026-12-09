@@ -60,3 +60,12 @@ curl -fsS localhost:8765/api/state | python3 -m json.tool | head -60 > "$OUT/ser
 cp "$WORK/server.log" "$OUT/" || true
 xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "Glasswave"' --style compact 2>/dev/null | tail -80 > "$OUT/app.log" || true
 ls -la "$OUT"
+
+# Print small JPEG previews into the log (handy when artifacts can't be downloaded)
+for f in "$OUT"/*.png; do
+  n=$(basename "$f" .png)
+  sips -Z 900 -s format jpeg -s formatOptions 72 "$f" --out "$WORK/$n.jpg" >/dev/null
+  echo "IMG:$n:$(base64 -i "$WORK/$n.jpg" | tr -d '\n')"
+done
+echo "----- server state"; cat "$OUT/server-state.txt" || true
+echo "----- app log"; grep -iE "error|fault|glasswave" "$OUT/app.log" | tail -30 || true
