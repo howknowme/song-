@@ -65,6 +65,10 @@ struct RootView: View {
                 player.play(library.tracks)
                 player.showFullPlayer = UserDefaults.standard.bool(forKey: "previewFullPlayer")
             }
+            // CI: `-debugOpenURL glasswave://…` behaves as if the link was opened from another app.
+            if let link = UserDefaults.standard.string(forKey: "debugOpenURL"), let url = URL(string: link) {
+                handle(url)
+            }
             #endif
         }
         .onChange(of: server.status) { _, status in

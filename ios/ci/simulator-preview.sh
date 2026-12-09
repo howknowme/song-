@@ -58,8 +58,13 @@ shot 1 03-library 5
 shot 2 04-settings 4
 # "Share" path: a link sent through the glasswave:// URL scheme must reach the computer
 JOBS_BEFORE=$(curl -fsS localhost:8765/api/state | python3 -c "import json,sys;print(len(json.load(sys.stdin)['jobs']))")
-xcrun simctl openurl "$UDID" "glasswave://add?url=http%3A%2F%2F127.0.0.1%3A9911%2Fmoons.mp3%3Fshared%3D1"
-sleep 6
+# (simctl openurl stops at an "Open in Glasswave?" alert, so debug builds take the link as a launch argument)
+openlink() {
+  xcrun simctl terminate "$UDID" $BID 2>/dev/null || true
+  xcrun simctl launch "$UDID" $BID -tab 0 $PAIR_ARGS -debugOpenURL "$1" >/dev/null
+}
+openlink "glasswave://add?url=http%3A%2F%2F127.0.0.1%3A9911%2Fmoons.mp3%3Fshared%3D1"
+sleep 8
 JOBS_AFTER=$(curl -fsS localhost:8765/api/state | python3 -c "import json,sys;print(len(json.load(sys.stdin)['jobs']))")
 echo "jobs before/after URL-scheme share: $JOBS_BEFORE -> $JOBS_AFTER"
 xcrun simctl io "$UDID" screenshot "$OUT/04b-after-share.png"
@@ -67,7 +72,7 @@ xcrun simctl spawn "$UDID" log show --last 1m --style compact --predicate 'subsy
 if [ "$JOBS_AFTER" -le "$JOBS_BEFORE" ]; then echo "URL-SCHEME-SHARE: FAILED"; SHARE_FAILED=1; fi
 test -d "$APP/PlugIns/GlasswaveShare.appex" && echo "share extension embedded"
 # On-phone download (no computer involved): SoundCloud link through the same URL scheme
-xcrun simctl openurl "$UDID" "glasswave://add?url=https%3A%2F%2Fsoundcloud.com%2Fforss%2Fflickermood"
+openlink "glasswave://add?url=https%3A%2F%2Fsoundcloud.com%2Fforss%2Fflickermood"
 sleep 25
 xcrun simctl io "$UDID" screenshot "$OUT/04c-phone-download.png"
 PAIR_ARGS="$PAIR_ARGS -previewPlayer YES"
