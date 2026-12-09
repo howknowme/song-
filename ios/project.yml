@@ -17,6 +17,13 @@ targets:
     platform: iOS
     sources:
       - path: Glasswave
+      - path: Shared
+    dependencies:
+      - target: GlasswaveShare
+    entitlements:
+      path: Glasswave/Glasswave.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.glasswave.ios]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.glasswave.ios
@@ -48,3 +55,41 @@ targets:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
         ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: app.glasswave.ios
+            CFBundleURLSchemes: [glasswave]
+
+  GlasswaveShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+      - path: Shared
+    entitlements:
+      path: ShareExtension/GlasswaveShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.glasswave.ios]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.glasswave.ios.share
+        PRODUCT_NAME: GlasswaveShare
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Glasswave
+        CFBundleDevelopmentRegion: ru
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+              NSExtensionActivationSupportsText: true

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct DownloadView: View {
     @Environment(Server.self) private var server
-    @AppStorage("format") private var format = "m4a"
+    @AppStorage(SharedConfig.Key.format, store: SharedConfig.defaults) private var format = "m4a"
     @State private var link = ""
     @State private var sending = false
     @State private var message: String?
@@ -22,6 +22,12 @@ struct DownloadView: View {
                         }
                         .pickerStyle(.segmented)
 
+                        if server.pendingCount > 0 {
+                            Label("Ждут отправки на компьютер: \(server.pendingCount). Отправятся сами, когда он будет на связи.",
+                                  systemImage: "tray.and.arrow.up")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                         if let message {
                             Label(message, systemImage: "exclamationmark.circle")
                                 .font(.footnote)

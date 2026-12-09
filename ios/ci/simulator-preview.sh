@@ -56,6 +56,15 @@ PAIR_ARGS="-server.base http://127.0.0.1:8765 -server.token $TOKEN"
 shot 0 02-downloads 20
 shot 1 03-library 5
 shot 2 04-settings 4
+# "Share" path: a link sent through the glasswave:// URL scheme must reach the computer
+JOBS_BEFORE=$(curl -fsS localhost:8765/api/state | python3 -c "import json,sys;print(len(json.load(sys.stdin)['jobs']))")
+xcrun simctl openurl "$UDID" "glasswave://add?url=http%3A%2F%2F127.0.0.1%3A9911%2Fmoons.mp3%3Fshared%3D1"
+sleep 6
+JOBS_AFTER=$(curl -fsS localhost:8765/api/state | python3 -c "import json,sys;print(len(json.load(sys.stdin)['jobs']))")
+echo "jobs before/after URL-scheme share: $JOBS_BEFORE -> $JOBS_AFTER"
+test "$JOBS_AFTER" -gt "$JOBS_BEFORE"
+xcrun simctl io "$UDID" screenshot "$OUT/04b-after-share.png"
+test -d "$APP/PlugIns/GlasswaveShare.appex" && echo "share extension embedded"
 PAIR_ARGS="$PAIR_ARGS -previewPlayer YES"
 shot 1 05-library-playing 5
 PAIR_ARGS="$PAIR_ARGS -previewFullPlayer YES"

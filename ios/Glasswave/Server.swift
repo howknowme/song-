@@ -16,6 +16,8 @@ final class Server {
     private(set) var token: String = ""
     private(set) var jobs: [Job] = []
     private(set) var status: Status = .notConfigured
+    /// Links shared while the computer was unreachable; sent automatically later.
+    private(set) var pendingCount = SharedConfig.pending.count
 
     private var pollTask: Task<Void, Never>?
     private let session: URLSession = {
@@ -33,13 +35,13 @@ final class Server {
     }
 
     init() {
-        let defaults = UserDefaults.standard
-        if let saved = defaults.string(forKey: "server.base"), let url = URL(string: saved) {
+        SharedConfig.migrateIfNeeded()
+        if let url = SharedConfig.baseURL {
             baseURL = url
-            token = defaults.string(forKey: "server.token") ?? ""
+            token = SharedConfig.token
             status = .connecting
         }
-        if let data = defaults.data(forKey: "server.jobsCache"),
+        if let data = UserDefaults.standard.data(forKey: "server.jobsCache"),
            let cached = try? JSONDecoder().decode(ServerState.self, from: data) {
             jobs = cached.jobs
         }
@@ -63,8 +65,7 @@ final class Server {
 
         baseURL = base
         token = t
-        UserDefaults.standard.set(base.absoluteString, forKey: "server.base")
-        UserDefaults.standard.set(t, forKey: "server.token")
+        SharedConfig.saveServer(base: base, token: t)
         status = .connecting
         Task { await refresh() }
         startPolling()
@@ -78,9 +79,8 @@ final class Server {
         token = ""
         jobs = []
         status = .notConfigured
-        for key in ["server.base", "server.token", "server.jobsCache"] {
-            UserDefaults.standard.removeObject(forKey: key)
-        }
+        SharedConfig.saveServer(base: nil, token: nil)
+        UserDefaults.standard.removeObject(forKey: "server.jobsCache")
     }
 
     // MARK: Polling
@@ -110,10 +110,57 @@ final class Server {
             if state.jobs != jobs { jobs = state.jobs }
             status = .online
             UserDefaults.standard.set(data, forKey: "server.jobsCache")
+            await flushPending()
         } catch {
             status = .offline(Self.describe(error))
         }
     }
+
+    // MARK: Links shared from other apps
+
+    /// Adds a link coming from the Share sheet or a glasswave:// URL.
+    /// Sends it now if the computer is reachable, otherwise keeps it in the queue.
+    func submitShared(_ link: String, format: String) async -> Bool {
+        do {
+            try await add(url: link, format: format)
+            return true
+        } catch is ServerError {
+            return false  // the computer answered and refused the link: queuing won't help
+        } catch {
+            SharedConfig.enqueue(link, format: format)
+            pendingCount = SharedConfig.pending.count
+            return false
+        }
+    }
+
+    /// Sends links that were shared while the computer was unreachable.
+    func flushPending() async {
+        let queue = SharedConfig.pending
+        pendingCount = queue.count
+        guard !queue.isEmpty, isFlushing == false else { return }
+        isFlushing = true
+        defer { isFlushing = false }
+        var left: [SharedConfig.PendingLink] = []
+        for item in queue {
+            do {
+                try await SharedConfig.send(url: item.url, format: item.format)
+            } catch SharedConfig.SendError.rejected(_) {
+                // the computer refused it (bad link) — drop it, the error shows up nowhere else
+                continue
+            } catch {
+                left.append(item)
+            }
+        }
+        // keep links that were added meanwhile
+        let added = SharedConfig.pending.filter { p in !queue.contains(p) }
+        SharedConfig.setPending(left + added)
+        pendingCount = left.count + added.count
+        if left.count < queue.count { await refresh() }
+    }
+
+    func reloadPending() { pendingCount = SharedConfig.pending.count }
+
+    @ObservationIgnored private var isFlushing = false
 
     // MARK: Actions
 

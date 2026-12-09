@@ -42,6 +42,14 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Glasswave.app Payload/
+          APP=Payload/Glasswave.app
+          test -d "$APP/PlugIns/GlasswaveShare.appex"
+          # Ad-hoc signature that carries the entitlements, so SideStore/AltStore
+          # see the App Group shared by the app and the Share extension.
+          codesign -f -s - --entitlements ShareExtension/GlasswaveShare.entitlements "$APP/PlugIns/GlasswaveShare.appex"
+          codesign -f -s - --entitlements Glasswave/Glasswave.entitlements "$APP"
+          codesign -d --entitlements - "$APP/PlugIns/GlasswaveShare.appex"
+          plutil -p "$APP/PlugIns/GlasswaveShare.appex/Info.plist" | grep -A6 NSExtension
           zip -qry Glasswave.ipa Payload
           ls -lh Glasswave.ipa
 

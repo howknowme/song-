@@ -60,14 +60,33 @@ struct RootView: View {
         .onChange(of: server.jobs) { _, jobs in
             if autoSave { library.autoSave(jobs: jobs, server: server) }
         }
+        .onOpenURL { url in handle(url) }
         .onChange(of: scenePhase) { _, phase in
             // No polling in the background; the player keeps working offline.
             if phase == .active {
+                server.reloadPending()
                 server.startPolling()
                 if autoSave { library.autoSave(jobs: server.jobs, server: server) }
             } else if phase == .background {
                 server.stopPolling()
             }
         }
+    }
+
+    /// glasswave://add?url=https://…  (for Shortcuts and other apps)
+    private func handle(_ url: URL) {
+        guard url.scheme?.lowercased() == "glasswave",
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+        let items = comps.queryItems ?? []
+        if url.host() == "pair", let link = items.first(where: { $0.name == "link" })?.value {
+            server.configure(pairLink: link)
+            return
+        }
+        guard url.host() == "add",
+              let raw = items.first(where: { $0.name == "url" })?.value,
+              let link = SharedConfig.firstLink(in: raw) else { return }
+        let format = items.first(where: { $0.name == "format" })?.value ?? SharedConfig.format
+        tab = 0
+        Task { _ = await server.submitShared(link, format: format) }
     }
 }

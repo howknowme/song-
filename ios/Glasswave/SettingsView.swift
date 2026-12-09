@@ -5,7 +5,7 @@ struct SettingsView: View {
     @Environment(Server.self) private var server
     @Environment(Library.self) private var library
     @Environment(Player.self) private var player
-    @AppStorage("format") private var format = "m4a"
+    @AppStorage(SharedConfig.Key.format, store: SharedConfig.defaults) private var format = "m4a"
     @AppStorage("autoSave") private var autoSave = true
     @State private var scanning = false
     @State private var confirmWipe = false
@@ -44,7 +44,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Загрузка")
                 } footer: {
-                    Text("Готовые песни сразу копируются в iPhone и играют без интернета. AAC — лучший выбор для iPhone: файлы меньше, звук такой же.")
+                    Text("Готовые песни сразу копируются в iPhone и играют без интернета. AAC — лучший выбор для iPhone: файлы меньше, звук такой же.\n\nСсылки можно отправлять из YouTube, Safari и других приложений: «Поделиться» → Glasswave.")
                 }
 
                 Section {
