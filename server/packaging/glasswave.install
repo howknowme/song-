@@ -1,0 +1,9 @@
+post_install() {
+  echo ":: Glasswave установлен. Запустите его из меню приложений (Super + Space → Glasswave)."
+  echo ":: Чтобы сервер работал в фоне и iPhone мог качать через компьютер:"
+  echo "     systemctl --user enable --now glasswave"
+}
+post_upgrade() {
+  echo ":: Перезапустите сервер, чтобы применить обновление:"
+  echo "     systemctl --user restart glasswave   (или закройте и откройте Glasswave)"
+}

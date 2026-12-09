@@ -1,12 +1,13 @@
 # Maintainer: you
 pkgname=glasswave
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
-pkgdesc="Download songs and playlists by link — liquid-glass UI for desktop and iPhone"
+pkgdesc="Download and play songs and playlists by link — liquid-glass app for desktop and iPhone"
 arch=('any')
 license=('MIT')
 depends=('python' 'yt-dlp' 'ffmpeg' 'curl' 'xdg-utils')
-optdepends=('chromium: app window with real glass refraction'
+install=glasswave.install
+optdepends=('chromium: app window (Omarchy ships it)'
             'python-mutagen: embed covers into m4a/opus'
             'qrencode: QR code for connecting iPhone'
             )
@@ -19,5 +20,6 @@ package() {
   install -Dm755 "$src/bin/glasswave" "$pkgdir/usr/bin/glasswave"
   install -Dm644 "$src/packaging/glasswave.desktop" "$pkgdir/usr/share/applications/glasswave.desktop"
   install -Dm644 "$src/glasswave/web/icon.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/glasswave.svg"
+  install -Dm644 "$src/glasswave/web/icon-512.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/glasswave.png"
   install -Dm644 "$src/packaging/glasswave.service" "$pkgdir/usr/lib/systemd/user/glasswave.service"
 }

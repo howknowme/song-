@@ -1,25 +1,58 @@
 #!/bin/sh
-# Glasswave launcher: starts the server (if not running) and opens the glass window.
+# Glasswave launcher: starts the download server (if it isn't running) and opens the app window.
+#   glasswave            open the window (or focus it if it's already open)
+#   glasswave --server   run only the server in the foreground
+#   glasswave --pair     print the link / QR code for iPhone
+#   glasswave URL...     add links to the download queue and open the window
 PORT="${GLASSWAVE_PORT:-8765}"
 URL="http://127.0.0.1:$PORT/"
 LIB="${GLASSWAVE_LIB:-/usr/lib/glasswave}"
 [ -d "$LIB/glasswave" ] || LIB="$(cd "$(dirname "$0")/.." && pwd)"
+PROFILE="${XDG_CONFIG_HOME:-$HOME/.config}/glasswave/window"
 
 case "$1" in
   --server) shift; cd "$LIB" && exec python3 -m glasswave.server "$@" ;;
   --pair)   cd "$LIB" && exec python3 -m glasswave.server --print-pair --port "$PORT" ;;
+  -h|--help) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
-if ! curl -fs -o /dev/null "$URL/api/state" 2>/dev/null; then
-  (cd "$LIB" && nohup python3 -m glasswave.server --port "$PORT" >/dev/null 2>&1 &)
-  i=0; while [ $i -lt 40 ] && ! curl -fs -o /dev/null "$URL/api/state"; do sleep 0.15; i=$((i+1)); done
+up() { curl -fs -o /dev/null --max-time 1 "$URL/api/state" 2>/dev/null; }
+
+# 1. Server: the systemd user service if it's installed, otherwise a background process.
+if ! up; then
+  if systemctl --user cat glasswave.service >/dev/null 2>&1; then
+    systemctl --user start glasswave.service
+  else
+    (cd "$LIB" && nohup python3 -m glasswave.server --port "$PORT" >/dev/null 2>&1 &)
+  fi
+  i=0; while [ $i -lt 60 ] && ! up; do sleep 0.1; i=$((i+1)); done
 fi
 
-# Frameless app window if a Chromium-based browser is around (best glass: real refraction)
-for b in chromium google-chrome-stable brave vivaldi-stable microsoft-edge-stable; do
+# 2. Links given on the command line (or from "Open with Glasswave") go straight to the queue.
+for a in "$@"; do
+  case "$a" in
+    http://*|https://*)
+      curl -fs -o /dev/null -H 'Content-Type: application/json' \
+        --data "$(printf '{"url": "%s"}' "$(printf '%s' "$a" | sed 's/[\\"]/\\&/g')")" "$URL/api/jobs" ;;
+  esac
+done
+
+# 3. One window: on Hyprland (Omarchy) focus the open one instead of starting a second.
+if [ -n "$HYPRLAND_INSTANCE_SIGNATURE" ] && command -v hyprctl >/dev/null 2>&1; then
+  if hyprctl clients -j 2>/dev/null | grep -Eq '"(class|title)": "Glasswave'; then
+    hyprctl dispatch focuswindow 'title:^Glasswave' >/dev/null
+    exit 0
+  fi
+fi
+
+# 4. The window: an app window of a Chromium-based browser (Omarchy ships Chromium),
+#    with its own profile so it behaves like a separate app (own icon, own window, media keys).
+for b in chromium google-chrome-stable brave helium-browser vivaldi-stable microsoft-edge-stable; do
   if command -v "$b" >/dev/null 2>&1; then
-    exec "$b" --app="$URL" --class=Glasswave --window-size=480,860 \
-      --user-data-dir="${XDG_CONFIG_HOME:-$HOME/.config}/glasswave/window" >/dev/null 2>&1
+    exec "$b" --app="$URL" --class=Glasswave --name=Glasswave \
+      --user-data-dir="$PROFILE" --no-first-run --no-default-browser-check \
+      --ozone-platform-hint=auto --enable-features=WaylandWindowDecorations \
+      --window-size=1280,820 >/dev/null 2>&1
   fi
 done
 exec xdg-open "$URL"

@@ -26,6 +26,8 @@ from pathlib import Path
 from queue import Queue
 from urllib.parse import parse_qs, quote, urlparse
 
+__version__ = "1.1.0"
+
 try:
     import yt_dlp
 except ImportError:  # pragma: no cover
@@ -83,6 +85,7 @@ class Config:
             "spotdl": True,  # Spotify is handled natively now (song list from Spotify, audio from YouTube)
             "ffmpeg": shutil.which("ffmpeg") is not None,
             "ytdlp": yt_dlp.version.__version__ if yt_dlp else None,
+            "version": __version__,
         }
 
     def update(self, patch: dict) -> None:
@@ -643,6 +646,23 @@ def make_handler(cfg: Config, store: Store, port: int):
                 if p == "/api/settings":
                     cfg.update(data)
                     return self.send_json(cfg.public())
+                if p == "/api/open":  # show a folder in the file manager (desktop window only)
+                    if not self.local:
+                        return self.fail(403, "Открыть папку можно только на компьютере.")
+                    target = Path(cfg.music_dir)
+                    t = store.track(str(data.get("track", "")))
+                    job = store.jobs.get(str(data.get("job", "")))
+                    if t and t.get("file"):
+                        target = Path(t["file"]).parent
+                    elif job and job.get("folder"):
+                        target = Path(job["folder"])
+                    target.mkdir(parents=True, exist_ok=True)
+                    opener = shutil.which("xdg-open") or shutil.which("open")
+                    if not opener:
+                        return self.fail(500, "Не найден xdg-open.")
+                    subprocess.Popen([opener, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     start_new_session=True)
+                    return self.send_json({"ok": True, "path": str(target)})
                 parts = p.strip("/").split("/")  # api/jobs/<id>/<action>
                 if len(parts) == 4 and parts[1] == "jobs":
                     jid, action = parts[2], parts[3]

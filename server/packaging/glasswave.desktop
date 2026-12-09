@@ -2,10 +2,16 @@
 Type=Application
 Name=Glasswave
 GenericName=Music downloader
-Comment=Скачивание песен и плейлистов по ссылке
-Exec=glasswave
+Comment=Скачивание и прослушивание песен и плейлистов по ссылке
+Exec=glasswave %U
 Icon=glasswave
 Terminal=false
-Categories=AudioVideo;Audio;Network;
+Categories=AudioVideo;Audio;Player;Network;
 StartupWMClass=Glasswave
-Keywords=music;download;youtube;soundcloud;playlist;
+Keywords=music;download;youtube;spotify;soundcloud;playlist;музыка;
+Actions=pair;
+
+[Desktop Action pair]
+Name=Подключить iPhone (ссылка в терминале)
+Exec=sh -c 'glasswave --pair; read -r _'
+Terminal=true

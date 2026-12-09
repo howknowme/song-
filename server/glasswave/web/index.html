@@ -15,7 +15,7 @@
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<!-- Ambient backdrop: the latest cover art, blurred huge; glass refracts it -->
+<!-- Ambient backdrop: the current cover art, blurred huge; the glass picks it up -->
 <div class="ambient" aria-hidden="true">
   <div class="ambient-art" id="ambientArt"></div>
   <div class="ambient-blob b1"></div>
@@ -23,133 +23,286 @@
   <div class="ambient-blob b3"></div>
 </div>
 
-<!-- SVG refraction filter for liquid-glass edges (Chromium); Safari falls back to blur -->
+<!-- SVG refraction for liquid-glass edges (Chromium); other engines fall back to blur -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <filter id="lg-refract" x="0" y="0" width="100%" height="100%">
     <feTurbulence type="fractalNoise" baseFrequency="0.008 0.012" numOctaves="2" seed="7" result="n"/>
     <feGaussianBlur in="n" stdDeviation="2" result="nb"/>
-    <feDisplacementMap in="SourceGraphic" in2="nb" scale="38" xChannelSelector="R" yChannelSelector="G"/>
+    <feDisplacementMap in="SourceGraphic" in2="nb" scale="30" xChannelSelector="R" yChannelSelector="G"/>
   </filter>
 </svg>
 
-<main class="app">
-  <!-- DOWNLOAD -->
-  <section class="view is-active" id="view-get" aria-labelledby="t-get">
-    <header class="titlebar">
-      <h1 id="t-get">Скачать</h1>
-      <button class="glass orb" id="pairBtn" aria-label="Подключить iPhone" title="Подключить iPhone">
+<div class="shell">
+  <!-- Sidebar (desktop) -->
+  <aside class="glass sidebar" aria-label="Разделы">
+    <div class="brand">
+      <img src="/icon.svg" alt="" width="34" height="34">
+      <span>Glasswave</span>
+    </div>
+    <nav class="side-nav">
+      <span class="side-lens" id="sideLens" aria-hidden="true"></span>
+      <button class="side-item" data-view="get">
+        <svg viewBox="0 0 24 24"><path d="M12 3.5v11"/><path d="m7.5 10 4.5 4.5 4.5-4.5"/><path d="M4.5 19.5h15"/></svg>
+        <span>Скачать</span><em class="badge" data-badge hidden></em><kbd>Ctrl 1</kbd>
+      </button>
+      <button class="side-item" data-view="lib">
+        <svg viewBox="0 0 24 24"><path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>
+        <span>Медиатека</span><kbd>Ctrl 2</kbd>
+      </button>
+      <button class="side-item" data-view="set">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg>
+        <span>Настройки</span><kbd>Ctrl 3</kbd>
+      </button>
+    </nav>
+    <h4 class="side-title" id="sidePlTitle" hidden>Плейлисты</h4>
+    <div class="side-pls" id="sidePls"></div>
+    <div class="side-foot">
+      <button class="side-pair" id="pairBtn3">
         <svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.6"/><path d="M10.5 18.5h3"/></svg>
+        <span>Подключить iPhone</span>
       </button>
-    </header>
-
-    <form class="glass dropbar" id="addForm" autocomplete="off">
-      <span class="dropbar-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg>
-      </span>
-      <label class="sr" for="urlInput">Ссылка на трек или плейлист</label>
-      <input id="urlInput" name="url" type="url" inputmode="url" enterkeyhint="go"
-             placeholder="Ссылка на трек или плейлист" spellcheck="false" autocapitalize="off">
-      <button type="button" class="chip" id="pasteBtn">Вставить</button>
-      <button type="submit" class="go" id="goBtn" aria-label="Скачать">
-        <svg viewBox="0 0 24 24"><path d="M12 4v12"/><path d="m6.5 11 5.5 5.5 5.5-5.5"/><path d="M5 20h14"/></svg>
-      </button>
-    </form>
-
-    <div class="glass segmented" role="radiogroup" aria-label="Формат" id="formatSeg"></div>
-    <p class="hint" id="addHint">YouTube, YouTube Music, SoundCloud, Bandcamp, VK и ещё сотни сайтов. Можно вставить несколько ссылок через пробел.</p>
-
-    <div class="list" id="jobList"></div>
-    <div class="empty" id="jobEmpty" hidden>
-      <div class="glass empty-disc" aria-hidden="true"><span></span></div>
-      <h2>Здесь появятся загрузки</h2>
-      <p>Скопируйте ссылку на песню или плейлист и нажмите «Вставить».</p>
+      <div class="side-status" id="sideStatus"><i></i><span>Сервер работает</span></div>
     </div>
-  </section>
+  </aside>
 
-  <!-- LIBRARY -->
-  <section class="view" id="view-lib" aria-labelledby="t-lib">
-    <header class="titlebar"><h1 id="t-lib">Медиатека</h1></header>
-    <div class="glass search">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
-      <label class="sr" for="libSearch">Поиск по медиатеке</label>
-      <input id="libSearch" type="search" placeholder="Песни, артисты">
-    </div>
-    <div class="glass group tracks" id="libList"></div>
-    <div class="empty" id="libEmpty" hidden>
-      <div class="glass empty-disc" aria-hidden="true"><span></span></div>
-      <h2>Медиатека пуста</h2>
-      <p>Скачанные песни появятся здесь — их можно слушать и сохранять в «Файлы».</p>
-    </div>
-  </section>
+  <main class="app" id="main">
+    <!-- DOWNLOAD -->
+    <section class="view is-active" id="view-get" aria-labelledby="t-get">
+      <header class="titlebar">
+        <h1 id="t-get">Скачать</h1>
+        <button class="glass orb only-narrow" id="pairBtn" aria-label="Подключить iPhone" title="Подключить iPhone">
+          <svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.6"/><path d="M10.5 18.5h3"/></svg>
+        </button>
+        <button class="act only-wide" id="clearDone" hidden>Очистить готовые</button>
+      </header>
 
-  <!-- SETTINGS -->
-  <section class="view" id="view-set" aria-labelledby="t-set">
-    <header class="titlebar"><h1 id="t-set">Настройки</h1></header>
+      <form class="glass dropbar" id="addForm" autocomplete="off">
+        <span class="dropbar-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg>
+        </span>
+        <label class="sr" for="urlInput">Ссылка на трек или плейлист</label>
+        <input id="urlInput" name="url" type="url" inputmode="url" enterkeyhint="go"
+               placeholder="Ссылка на трек, альбом или плейлист" spellcheck="false" autocapitalize="off">
+        <button type="button" class="chip" id="pasteBtn">Вставить</button>
+        <button type="submit" class="go" id="goBtn" aria-label="Скачать">
+          <svg viewBox="0 0 24 24"><path d="M12 4v12"/><path d="m6.5 11 5.5 5.5 5.5-5.5"/><path d="M5 20h14"/></svg>
+        </button>
+      </form>
 
-    <h3 class="group-title">Загрузка</h3>
-    <div class="glass group">
-      <label class="row">
-        <span>Формат по умолчанию</span>
-        <select id="setFormat"></select>
-      </label>
-      <label class="row">
-        <span>Встраивать обложку</span>
-        <input type="checkbox" class="switch" id="setCover">
-      </label>
-      <label class="row">
-        <span>Одновременных загрузок</span>
-        <select id="setParallel"><option>1</option><option>2</option><option>3</option><option>4</option></select>
-      </label>
-      <label class="row stack">
-        <span>Папка на компьютере</span>
-        <input type="text" id="setDir" spellcheck="false">
-      </label>
-    </div>
-    <p class="group-note">Число одновременных загрузок применится после перезапуска.</p>
+      <div class="glass segmented" role="radiogroup" aria-label="Формат" id="formatSeg"></div>
+      <p class="hint" id="addHint">YouTube, YouTube Music, Spotify, SoundCloud, Bandcamp, VK и сотни других сайтов.
+        <span class="only-wide">Нажмите <kbd>Ctrl V</kbd> в любом месте окна или перетащите ссылку сюда.</span></p>
 
-    <h3 class="group-title">iPhone</h3>
-    <div class="glass group">
-      <button class="row link" id="pairBtn2"><span>Подключить iPhone</span><span class="chev">›</span></button>
-    </div>
-    <p class="group-note">Телефон и компьютер должны быть в одной Wi-Fi сети. На iPhone откройте ссылку в Safari → «Поделиться» → «На экран Домой».</p>
+      <div class="list" id="jobList"></div>
+      <div class="empty" id="jobEmpty" hidden>
+        <div class="glass empty-disc" aria-hidden="true"><span></span></div>
+        <h2>Здесь появятся загрузки</h2>
+        <p>Скопируйте ссылку на песню, альбом или плейлист и нажмите «Вставить».</p>
+      </div>
+    </section>
 
-    <h3 class="group-title">Компоненты</h3>
-    <div class="glass group" id="sysInfo"></div>
-  </section>
-</main>
+    <!-- LIBRARY -->
+    <section class="view" id="view-lib" aria-labelledby="t-lib">
+      <header class="titlebar">
+        <div class="title-stack">
+          <button class="back" id="libBack" hidden>
+            <svg viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg><span>Медиатека</span>
+          </button>
+          <h1 id="t-lib">Медиатека</h1>
+          <p class="subtitle" id="libSub"></p>
+        </div>
+        <div class="title-actions" id="libActions">
+          <button class="act tint" id="playAll"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" class="fill"/></svg>Слушать</button>
+          <button class="act" id="shuffleAll"><svg viewBox="0 0 24 24"><path d="M3.5 7h3.2c2 0 3.2 1 4.3 2.7l2 3.3c1.1 1.7 2.3 2.7 4.3 2.7h3.2"/><path d="M3.5 16.7h3.2c1.4 0 2.4-.5 3.2-1.4M14.4 8.4c.8-.9 1.8-1.4 3.1-1.4h3"/><path d="m18 4.5 2.5 2.5-2.5 2.5M18 13.2l2.5 2.5-2.5 2.5"/></svg>Перемешать</button>
+          <button class="act only-desktop" id="openFolder" hidden><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>Папка</button>
+        </div>
+      </header>
+      <div class="glass search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <label class="sr" for="libSearch">Поиск по медиатеке</label>
+        <input id="libSearch" type="search" placeholder="Песни, артисты, плейлисты">
+        <kbd class="only-wide">/</kbd>
+      </div>
 
-<!-- Mini player -->
-<div class="glass player" id="player" hidden>
-  <img class="player-art" id="playerArt" alt="">
-  <div class="player-meta"><b id="playerTitle"></b><span id="playerArtist"></span></div>
-  <button class="orb plain" id="playerToggle" aria-label="Пауза">
-    <svg viewBox="0 0 24 24" class="i-pause"><path d="M8 5v14M16 5v14"/></svg>
-    <svg viewBox="0 0 24 24" class="i-play"><path d="M7 4.5v15l12-7.5z" class="fill"/></svg>
-  </button>
-  <div class="player-bar"><i id="playerBar"></i></div>
-  <audio id="audio" preload="none"></audio>
+      <div id="libPlaylistsWrap">
+        <h3 class="sec-title">Плейлисты и альбомы</h3>
+        <div class="cards" id="libPlaylists"></div>
+      </div>
+      <h3 class="sec-title" id="libSongsTitle">Песни</h3>
+      <div class="glass group tracks" id="libList"></div>
+      <div class="empty" id="libEmpty" hidden>
+        <div class="glass empty-disc" aria-hidden="true"><span></span></div>
+        <h2>Медиатека пуста</h2>
+        <p>Скачанные песни появятся здесь. Они лежат на компьютере и играют без интернета.</p>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view" id="view-set" aria-labelledby="t-set">
+      <header class="titlebar"><h1 id="t-set">Настройки</h1></header>
+
+      <div class="set-grid">
+        <div>
+          <h3 class="group-title">Загрузка</h3>
+          <div class="glass group">
+            <label class="row">
+              <span>Формат по умолчанию</span>
+              <select id="setFormat"></select>
+            </label>
+            <label class="row">
+              <span>Встраивать обложку</span>
+              <input type="checkbox" class="switch" id="setCover">
+            </label>
+            <label class="row">
+              <span>Одновременных загрузок</span>
+              <select id="setParallel"><option>1</option><option>2</option><option>3</option><option>4</option></select>
+            </label>
+            <label class="row stack">
+              <span>Папка с музыкой</span>
+              <input type="text" id="setDir" spellcheck="false">
+            </label>
+          </div>
+          <p class="group-note">Число одновременных загрузок применится после перезапуска.</p>
+
+          <h3 class="group-title">iPhone</h3>
+          <div class="glass group">
+            <button class="row link" id="pairBtn2"><span>Подключить iPhone</span><span class="chev">›</span></button>
+          </div>
+          <p class="group-note">iPhone умеет качать и сам. Компьютер нужен для других сайтов и форматов MP3/FLAC: песни с него сами копируются в телефон по Wi-Fi.</p>
+        </div>
+        <div>
+          <h3 class="group-title only-wide">Горячие клавиши</h3>
+          <div class="glass group keys only-wide">
+            <div class="row"><span>Скачать ссылку из буфера</span><kbd>Ctrl V</kbd></div>
+            <div class="row"><span>Играть / пауза</span><kbd>Пробел</kbd></div>
+            <div class="row"><span>Перемотка</span><kbd>← →</kbd></div>
+            <div class="row"><span>Предыдущая / следующая</span><kbd>Shift ← →</kbd></div>
+            <div class="row"><span>Громкость</span><kbd>↑ ↓</kbd></div>
+            <div class="row"><span>Поиск в медиатеке</span><kbd>/</kbd></div>
+            <div class="row"><span>Сейчас играет</span><kbd>F</kbd></div>
+          </div>
+          <h3 class="group-title">Компоненты</h3>
+          <div class="glass group" id="sysInfo"></div>
+        </div>
+      </div>
+    </section>
+  </main>
 </div>
 
-<!-- Floating tab bar -->
+<!-- Player: a mini player on the phone, a full bar on the desktop -->
+<div class="glass player" id="player" hidden>
+  <button class="player-now" id="playerNow" aria-label="Открыть «Сейчас играет»">
+    <img class="player-art" id="playerArt" alt="">
+    <span class="player-meta"><b id="playerTitle"></b><span id="playerArtist"></span></span>
+  </button>
+  <div class="player-center">
+    <div class="player-ctrls">
+      <button class="pbtn only-wide" id="pShuffle" aria-label="Перемешать" title="Перемешать">
+        <svg viewBox="0 0 24 24"><path d="M3.5 7h3.2c2 0 3.2 1 4.3 2.7l2 3.3c1.1 1.7 2.3 2.7 4.3 2.7h3.2"/><path d="M3.5 16.7h3.2c1.4 0 2.4-.5 3.2-1.4M14.4 8.4c.8-.9 1.8-1.4 3.1-1.4h3"/><path d="m18 4.5 2.5 2.5-2.5 2.5M18 13.2l2.5 2.5-2.5 2.5"/></svg>
+      </button>
+      <button class="pbtn only-wide" id="pPrev" aria-label="Предыдущая">
+        <svg viewBox="0 0 24 24"><path d="M18 5.5v13L8.5 12z" class="fill"/><path d="M6 5.5v13" stroke-width="2.4"/></svg>
+      </button>
+      <button class="pbtn big" id="playerToggle" aria-label="Пауза">
+        <svg viewBox="0 0 24 24" class="i-pause"><path d="M8 5.5v13M16 5.5v13" stroke-width="3"/></svg>
+        <svg viewBox="0 0 24 24" class="i-play"><path d="M7.5 4.5v15l12-7.5z" class="fill"/></svg>
+      </button>
+      <button class="pbtn" id="pNext" aria-label="Следующая">
+        <svg viewBox="0 0 24 24"><path d="M6 5.5v13l9.5-6.5z" class="fill"/><path d="M18 5.5v13" stroke-width="2.4"/></svg>
+      </button>
+      <button class="pbtn only-wide" id="pRepeat" aria-label="Повтор" title="Повтор">
+        <svg viewBox="0 0 24 24"><path d="M4.5 11V9.5a3 3 0 0 1 3-3h12"/><path d="m16.5 3.5 3 3-3 3"/><path d="M19.5 13v1.5a3 3 0 0 1-3 3h-12"/><path d="m7.5 20.5-3-3 3-3"/></svg>
+        <i class="one">1</i>
+      </button>
+    </div>
+    <div class="scrub only-wide">
+      <span class="t" id="pCur">0:00</span>
+      <input type="range" class="range" id="pSeek" min="0" max="1000" value="0" aria-label="Позиция">
+      <span class="t" id="pLeft">0:00</span>
+    </div>
+  </div>
+  <div class="player-right only-wide">
+    <svg viewBox="0 0 24 24" class="vol-ic"><path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3z" class="fill"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+    <input type="range" class="range vol" id="pVol" min="0" max="100" value="90" aria-label="Громкость">
+    <button class="pbtn" id="pExpand" aria-label="Сейчас играет" title="Сейчас играет (F)">
+      <svg viewBox="0 0 24 24"><path d="M14.5 4.5h5v5M9.5 19.5h-5v-5M19.5 4.5 14 10M4.5 19.5 10 14"/></svg>
+    </button>
+  </div>
+  <div class="player-bar only-narrow"><i id="playerBar"></i></div>
+  <audio id="audio" preload="auto"></audio>
+</div>
+
+<!-- Now playing -->
+<div class="np" id="np" hidden role="dialog" aria-modal="true" aria-label="Сейчас играет">
+  <div class="np-bg" id="npBg" aria-hidden="true"></div>
+  <button class="np-close glass orb" id="npClose" aria-label="Свернуть">
+    <svg viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></svg>
+  </button>
+  <div class="np-body">
+    <img class="np-art" id="npArt" alt="">
+    <div class="np-side">
+      <div class="np-meta">
+        <h2 id="npTitle"></h2>
+        <p id="npArtist"></p>
+      </div>
+      <div class="scrub np-scrub">
+        <input type="range" class="range" id="npSeek" min="0" max="1000" value="0" aria-label="Позиция">
+        <div class="np-times"><span id="npCur">0:00</span><span id="npLeft">-0:00</span></div>
+      </div>
+      <div class="np-ctrls">
+        <button class="pbtn" id="npShuffle" aria-label="Перемешать">
+          <svg viewBox="0 0 24 24"><path d="M3.5 7h3.2c2 0 3.2 1 4.3 2.7l2 3.3c1.1 1.7 2.3 2.7 4.3 2.7h3.2"/><path d="M3.5 16.7h3.2c1.4 0 2.4-.5 3.2-1.4M14.4 8.4c.8-.9 1.8-1.4 3.1-1.4h3"/><path d="m18 4.5 2.5 2.5-2.5 2.5M18 13.2l2.5 2.5-2.5 2.5"/></svg>
+        </button>
+        <button class="pbtn mid" id="npPrev" aria-label="Предыдущая">
+          <svg viewBox="0 0 24 24"><path d="M12 6v12L3.5 12z" class="fill"/><path d="M20.5 6v12L12 12z" class="fill"/></svg>
+        </button>
+        <button class="glass np-play" id="npToggle" aria-label="Пауза">
+          <svg viewBox="0 0 24 24" class="i-pause"><path d="M8 5.5v13M16 5.5v13" stroke-width="3"/></svg>
+          <svg viewBox="0 0 24 24" class="i-play"><path d="M7.5 4.5v15l12-7.5z" class="fill"/></svg>
+        </button>
+        <button class="pbtn mid" id="npNext" aria-label="Следующая">
+          <svg viewBox="0 0 24 24"><path d="M3.5 6v12L12 12z" class="fill"/><path d="M12 6v12l8.5-6z" class="fill"/></svg>
+        </button>
+        <button class="pbtn" id="npRepeat" aria-label="Повтор">
+          <svg viewBox="0 0 24 24"><path d="M4.5 11V9.5a3 3 0 0 1 3-3h12"/><path d="m16.5 3.5 3 3-3 3"/><path d="M19.5 13v1.5a3 3 0 0 1-3 3h-12"/><path d="m7.5 20.5-3-3 3-3"/></svg>
+          <i class="one">1</i>
+        </button>
+      </div>
+      <p class="np-queue" id="npQueue"></p>
+      <h4 class="np-next-title only-wide" id="npUpNextTitle">Далее</h4>
+      <div class="glass group np-next only-wide" id="npUpNext"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Floating tab bar (phone) -->
 <nav class="glass tabbar" aria-label="Разделы">
   <span class="tab-lens" id="tabLens" aria-hidden="true"></span>
   <button class="tab is-active" data-view="get" aria-current="page">
     <svg viewBox="0 0 24 24"><path d="M12 3.5v11"/><path d="m7.5 10 4.5 4.5 4.5-4.5"/><path d="M4.5 19.5h15"/></svg>
-    <span>Скачать</span><em class="badge" id="badge" hidden></em>
+    <span>Скачать</span><em class="badge" data-badge hidden></em>
   </button>
   <button class="tab" data-view="lib">
     <svg viewBox="0 0 24 24"><path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>
     <span>Медиатека</span>
   </button>
   <button class="tab" data-view="set">
-    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg>
     <span>Настройки</span>
   </button>
 </nav>
 
-<!-- Sheet (pairing / playlist details / actions) -->
+<!-- Drop a link anywhere -->
+<div class="drop" id="drop" hidden>
+  <div class="glass drop-card">
+    <svg viewBox="0 0 24 24"><path d="M12 3.5v11"/><path d="m7.5 10 4.5 4.5 4.5-4.5"/><path d="M4.5 19.5h15"/></svg>
+    <b>Отпустите, чтобы скачать</b>
+  </div>
+</div>
+
+<!-- Sheet (pairing / playlist details) -->
 <div class="scrim" id="scrim" hidden></div>
-<div class="glass sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
+<div class="glass sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden tabindex="-1">
   <div class="grabber" aria-hidden="true"></div>
   <div id="sheetBody"></div>
 </div>
