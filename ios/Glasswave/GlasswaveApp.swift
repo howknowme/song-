@@ -24,17 +24,21 @@ struct RootView: View {
     @Environment(Player.self) private var player
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("autoSave") private var autoSave = true
+    @AppStorage("tab") private var tab = 0
 
     var body: some View {
         @Bindable var player = player
-        TabView {
+        TabView(selection: $tab) {
             DownloadView()
                 .tabItem { Label("Скачать", systemImage: "arrow.down.circle") }
                 .badge(server.jobs.filter(\.isActive).count)
+                .tag(0)
             LibraryView()
                 .tabItem { Label("Медиатека", systemImage: "music.note.list") }
+                .tag(1)
             SettingsView()
                 .tabItem { Label("Настройки", systemImage: "gearshape") }
+                .tag(2)
         }
         .sheet(isPresented: $player.showFullPlayer) {
             NowPlayingView()

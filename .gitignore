@@ -5,3 +5,5 @@ ios/Glasswave.xcodeproj/
 ios/Payload/
 ios/*.ipa
 .DS_Store
+ios/screenshots/
+ios/build-sim/

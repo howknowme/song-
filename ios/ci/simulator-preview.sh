@@ -1,0 +1,60 @@
+#!/bin/bash
+# Runs the real Glasswave server on the CI Mac, points the app in the iOS Simulator at it,
+# lets it download and save test songs, and takes screenshots of each tab.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+OUT="$PWD/screenshots"; mkdir -p "$OUT"
+WORK=$(mktemp -d)
+
+# --- test media + server
+brew install ffmpeg >/dev/null
+pip3 install --break-system-packages -q yt-dlp 2>/dev/null || pip3 install -q yt-dlp
+mkdir -p "$WORK/media"
+ffmpeg -loglevel error -f lavfi -i "sine=frequency=440:duration=95" -metadata title="Neon Coast" -metadata artist="Saint Ludo" "$WORK/media/neon.mp3"
+ffmpeg -loglevel error -f lavfi -i "sine=frequency=550:duration=184" "$WORK/media/tide.mp3"
+ffmpeg -loglevel error -f lavfi -i "sine=frequency=330:duration=201" "$WORK/media/moons.mp3"
+printf '<html><head><title>Night Drive</title></head><body><audio src="neon.mp3"></audio><audio src="tide.mp3"></audio><audio src="moons.mp3"></audio></body></html>' > "$WORK/media/set.html"
+(cd "$WORK/media" && python3 -m http.server 9911 >/dev/null 2>&1 &)
+(cd ../server && HOME="$WORK" python3 -m glasswave.server --port 8765 >"$WORK/server.log" 2>&1 &)
+sleep 3
+TOKEN=$(python3 -c "import json;print(json.load(open('$WORK/.config/glasswave/config.json'))['token'])")
+curl -fsS -XPOST localhost:8765/api/jobs -d '{"url":"http://127.0.0.1:9911/set.html","format":"m4a"}' >/dev/null
+curl -fsS -XPOST localhost:8765/api/jobs -d '{"url":"http://127.0.0.1:9911/neon.mp3","format":"m4a"}' >/dev/null
+curl -fsS -XPOST localhost:8765/api/jobs -d '{"url":"https://example.invalid/track/91","format":"m4a"}' >/dev/null
+
+# --- simulator
+UDID=$(xcrun simctl list devices available -j | python3 -c '
+import json,sys
+d=json.load(sys.stdin)["devices"]
+c=[x for rt,v in d.items() if "iOS" in rt for x in v if x["name"].startswith("iPhone") and "Pro" in x["name"] and "Max" not in x["name"]]
+print(c[-1]["udid"])')
+echo "Simulator: $UDID"
+xcrun simctl boot "$UDID" || true
+xcrun simctl bootstatus "$UDID" -b
+xcodebuild -project Glasswave.xcodeproj -scheme Glasswave -configuration Debug -sdk iphonesimulator \
+  -destination "id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build -quiet
+APP=build-sim/Build/Products/Debug-iphonesimulator/Glasswave.app
+xcrun simctl install "$UDID" "$APP"
+xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
+
+BID=app.glasswave.ios
+shot() { # tab name
+  xcrun simctl terminate "$UDID" $BID 2>/dev/null || true
+  xcrun simctl spawn "$UDID" defaults write $BID tab -int "$1"
+  xcrun simctl launch "$UDID" $BID >/dev/null
+  sleep "${3:-6}"
+  xcrun simctl io "$UDID" screenshot "$OUT/$2.png"
+}
+
+# not paired yet
+shot 0 01-not-paired 4
+# pair, then let it download + save to the phone
+xcrun simctl spawn "$UDID" defaults write $BID server.base -string "http://127.0.0.1:8765"
+xcrun simctl spawn "$UDID" defaults write $BID server.token -string "$TOKEN"
+shot 0 02-downloads 20
+shot 1 03-library 5
+shot 2 04-settings 4
+curl -fsS localhost:8765/api/state | python3 -m json.tool | head -60 > "$OUT/server-state.txt" || true
+cp "$WORK/server.log" "$OUT/" || true
+xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "Glasswave"' --style compact 2>/dev/null | tail -80 > "$OUT/app.log" || true
+ls -la "$OUT"

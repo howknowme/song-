@@ -62,3 +62,21 @@ jobs:
           body: |
             Неподписанный Glasswave.ipa — установите через SideStore, AltStore или Sideloadly.
             Инструкция в README.
+
+  simulator-preview:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+      - name: Generate Xcode project
+        working-directory: ios
+        run: brew install xcodegen && xcodegen generate
+      - name: Run in Simulator against a real server
+        run: ios/ci/simulator-preview.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-screenshots
+          path: ios/screenshots
