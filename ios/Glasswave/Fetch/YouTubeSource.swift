@@ -214,7 +214,10 @@ enum YouTubeSource {
             return (AudioFile(url: stream.url, ext: "mp4", expectedLength: clen, extractAudio: true), refined)
         }
         let ext = stream.fileExtension == .m4a ? "m4a" : stream.fileExtension.rawValue
-        return (AudioFile(url: stream.url, ext: ext, expectedLength: clen), refined)
+        var file = AudioFile(url: stream.url, ext: ext, expectedLength: clen)
+        file.remux = ext == "m4a"
+        file.duration = refined.duration
+        return (file, refined)
     }
 
     /// Best audio-only AAC stream; failing that, the smallest video with sound (its audio is extracted later).

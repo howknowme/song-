@@ -34,6 +34,10 @@ struct AudioFile: Sendable {
     var expectedLength: Int?
     /// The file is a video (mp4): keep only its sound after downloading.
     var extractAudio = false
+    /// YouTube DASH m4a: rewrite into a plain m4a so players see the real length.
+    var remux = false
+    /// The real length in seconds, when known (used to trim a remuxed file).
+    var duration: Double?
 }
 
 enum FetchError: LocalizedError {

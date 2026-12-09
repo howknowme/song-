@@ -24,7 +24,34 @@ enum Downloader {
             try? FileManager.default.removeItem(at: out)
             return (audio, "m4a")
         }
+        if file.remux, let fixed = try? await remux(out, duration: file.duration) {
+            try? FileManager.default.removeItem(at: out)
+            return (fixed, file.ext)
+        }
         return (out, file.ext)
+    }
+
+    /// Rewrites a fragmented (DASH) m4a into a regular one without re-encoding.
+    /// AVFoundation reads such YouTube files with twice their length; trimming to the real length fixes it.
+    static func remux(_ file: URL, duration: Double?) async throws -> URL {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
+        let asset = AVURLAsset(url: file)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
+            throw FetchError.message("remux")
+        }
+        session.outputURL = out
+        session.outputFileType = .m4a
+        if let duration, duration > 0 {
+            session.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 44100))
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            session.exportAsynchronously { cont.resume() }
+        }
+        guard session.status == .completed else {
+            try? FileManager.default.removeItem(at: out)
+            throw FetchError.message("remux: \(session.error?.localizedDescription ?? "")")
+        }
+        return out
     }
 
     /// Keeps only the sound of a video file, without re-encoding when possible.
