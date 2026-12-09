@@ -41,7 +41,8 @@ BID=app.glasswave.ios
 shot() { # tab name
   xcrun simctl terminate "$UDID" $BID 2>/dev/null || true
   xcrun simctl spawn "$UDID" defaults write $BID tab -int "$1"
-  xcrun simctl launch "$UDID" $BID >/dev/null
+  # launch arguments land in UserDefaults' argument domain, so they work even if defaults write doesn't
+  xcrun simctl launch "$UDID" $BID -tab "$1" ${PAIR_ARGS:-} >/dev/null
   sleep "${3:-6}"
   xcrun simctl io "$UDID" screenshot "$OUT/$2.png"
 }
@@ -51,6 +52,7 @@ shot 0 01-not-paired 4
 # pair, then let it download + save to the phone
 xcrun simctl spawn "$UDID" defaults write $BID server.base -string "http://127.0.0.1:8765"
 xcrun simctl spawn "$UDID" defaults write $BID server.token -string "$TOKEN"
+PAIR_ARGS="-server.base http://127.0.0.1:8765 -server.token $TOKEN"
 shot 0 02-downloads 20
 shot 1 03-library 5
 shot 2 04-settings 4
