@@ -1,0 +1,10 @@
+[Unit]
+Description=Glasswave music downloader (server for desktop window and iPhone)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/glasswave --server
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

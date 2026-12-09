@@ -1,0 +1,23 @@
+# Maintainer: you
+pkgname=glasswave
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Download songs and playlists by link — liquid-glass UI for desktop and iPhone"
+arch=('any')
+license=('MIT')
+depends=('python' 'yt-dlp' 'ffmpeg' 'curl' 'xdg-utils')
+optdepends=('chromium: app window with real glass refraction'
+            'python-mutagen: embed covers into m4a/opus'
+            'qrencode: QR code for connecting iPhone'
+            'spotdl: Spotify links (AUR)')
+source=()
+package() {
+  local src="$startdir/.."
+  install -d "$pkgdir/usr/lib/glasswave/glasswave/web"
+  install -m644 "$src"/glasswave/*.py "$pkgdir/usr/lib/glasswave/glasswave/"
+  install -m644 "$src"/glasswave/web/* "$pkgdir/usr/lib/glasswave/glasswave/web/"
+  install -Dm755 "$src/bin/glasswave" "$pkgdir/usr/bin/glasswave"
+  install -Dm644 "$src/packaging/glasswave.desktop" "$pkgdir/usr/share/applications/glasswave.desktop"
+  install -Dm644 "$src/glasswave/web/icon.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/glasswave.svg"
+  install -Dm644 "$src/packaging/glasswave.service" "$pkgdir/usr/lib/systemd/user/glasswave.service"
+}

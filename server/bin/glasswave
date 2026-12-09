@@ -1,0 +1,25 @@
+#!/bin/sh
+# Glasswave launcher: starts the server (if not running) and opens the glass window.
+PORT="${GLASSWAVE_PORT:-8765}"
+URL="http://127.0.0.1:$PORT/"
+LIB="${GLASSWAVE_LIB:-/usr/lib/glasswave}"
+[ -d "$LIB/glasswave" ] || LIB="$(cd "$(dirname "$0")/.." && pwd)"
+
+case "$1" in
+  --server) shift; cd "$LIB" && exec python3 -m glasswave.server "$@" ;;
+  --pair)   cd "$LIB" && exec python3 -m glasswave.server --print-pair --port "$PORT" ;;
+esac
+
+if ! curl -fs -o /dev/null "$URL/api/state" 2>/dev/null; then
+  (cd "$LIB" && nohup python3 -m glasswave.server --port "$PORT" >/dev/null 2>&1 &)
+  i=0; while [ $i -lt 40 ] && ! curl -fs -o /dev/null "$URL/api/state"; do sleep 0.15; i=$((i+1)); done
+fi
+
+# Frameless app window if a Chromium-based browser is around (best glass: real refraction)
+for b in chromium google-chrome-stable brave vivaldi-stable microsoft-edge-stable; do
+  if command -v "$b" >/dev/null 2>&1; then
+    exec "$b" --app="$URL" --class=Glasswave --window-size=480,860 \
+      --user-data-dir="${XDG_CONFIG_HOME:-$HOME/.config}/glasswave/window" >/dev/null 2>&1
+  fi
+done
+exec xdg-open "$URL"

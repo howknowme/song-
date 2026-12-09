@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+ios/build/
+ios/Glasswave.xcodeproj/
+ios/Payload/
+ios/*.ipa
+.DS_Store

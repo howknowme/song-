@@ -1,0 +1,679 @@
+"""Glasswave — local music downloader server.
+
+Runs on the Linux machine, does the downloading with yt-dlp (+ffmpeg),
+and serves the glass UI to the desktop window and to iPhone over Wi-Fi.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+import zipfile
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from queue import Queue
+from urllib.parse import parse_qs, quote, urlparse
+
+try:
+    import yt_dlp
+except ImportError:  # pragma: no cover
+    yt_dlp = None
+
+APP = "glasswave"
+WEB_DIR = Path(__file__).with_name("web")
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / APP
+DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / APP
+CONFIG_FILE = CONFIG_DIR / "config.json"
+JOBS_FILE = DATA_DIR / "jobs.json"
+
+FORMATS = {
+    "mp3": {"codec": "mp3", "quality": "0", "label": "MP3 · 320"},
+    "m4a": {"codec": "m4a", "quality": "0", "label": "AAC · M4A"},
+    "opus": {"codec": "opus", "quality": "0", "label": "Opus"},
+    "flac": {"codec": "flac", "quality": "0", "label": "FLAC"},
+}
+AUDIO_EXT = {".mp3", ".m4a", ".opus", ".flac", ".ogg", ".webm", ".wav", ".aac"}
+
+
+def default_music_dir() -> Path:
+    try:
+        out = subprocess.run(["xdg-user-dir", "MUSIC"], capture_output=True, text=True, timeout=2)
+        base = Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    except (OSError, subprocess.SubprocessError):
+        base = None
+    return (base or Path.home() / "Music") / "Glasswave"
+
+
+# --------------------------------------------------------------------- config
+class Config:
+    def __init__(self) -> None:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        data = {}
+        if CONFIG_FILE.exists():
+            try:
+                data = json.loads(CONFIG_FILE.read_text())
+            except json.JSONDecodeError:
+                data = {}
+        self.token: str = data.get("token") or secrets.token_urlsafe(18)
+        self.music_dir: str = data.get("music_dir") or str(default_music_dir())
+        self.format: str = data.get("format") if data.get("format") in FORMATS else "mp3"
+        self.embed_cover: bool = data.get("embed_cover", True)
+        self.parallel: int = int(data.get("parallel", 2))
+        self.save()
+
+    def public(self) -> dict:
+        return {
+            "music_dir": self.music_dir,
+            "format": self.format,
+            "embed_cover": self.embed_cover,
+            "parallel": self.parallel,
+            "formats": {k: v["label"] for k, v in FORMATS.items()},
+            "spotdl": shutil.which("spotdl") is not None,
+            "ffmpeg": shutil.which("ffmpeg") is not None,
+            "ytdlp": yt_dlp.version.__version__ if yt_dlp else None,
+        }
+
+    def update(self, patch: dict) -> None:
+        if "music_dir" in patch and str(patch["music_dir"]).strip():
+            self.music_dir = str(Path(str(patch["music_dir"])).expanduser())
+        if patch.get("format") in FORMATS:
+            self.format = patch["format"]
+        if "embed_cover" in patch:
+            self.embed_cover = bool(patch["embed_cover"])
+        if "parallel" in patch:
+            self.parallel = max(1, min(4, int(patch["parallel"])))
+        self.save()
+
+    def save(self) -> None:
+        CONFIG_FILE.write_text(json.dumps({
+            "token": self.token, "music_dir": self.music_dir, "format": self.format,
+            "embed_cover": self.embed_cover, "parallel": self.parallel,
+        }, indent=2))
+        os.chmod(CONFIG_FILE, 0o600)
+
+
+# ----------------------------------------------------------------------- jobs
+class Cancelled(Exception):
+    pass
+
+
+def safe_name(s: str, limit: int = 120) -> str:
+    bad = '<>:"/\\|?*\0'
+    s = "".join("_" if c in bad or ord(c) < 32 else c for c in (s or "")).strip(" .")
+    return (s or "Untitled")[:limit]
+
+
+def best_thumb(info: dict) -> str | None:
+    if info.get("thumbnail"):
+        return info["thumbnail"]
+    thumbs = info.get("thumbnails") or []
+    thumbs = [t for t in thumbs if t.get("url")]
+    if not thumbs:
+        return None
+    thumbs.sort(key=lambda t: (t.get("width") or 0) * (t.get("height") or 0))
+    return thumbs[-1]["url"]
+
+
+class Store:
+    """Holds jobs and tracks; persisted so the library survives restarts."""
+
+    def __init__(self, cfg: Config) -> None:
+        self.cfg = cfg
+        self.lock = threading.RLock()
+        self.jobs: dict[str, dict] = {}
+        self.cancel: set[str] = set()
+        self.queue: Queue[str] = Queue()
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        if JOBS_FILE.exists():
+            try:
+                for job in json.loads(JOBS_FILE.read_text()):
+                    if job["status"] in ("queued", "fetching", "downloading"):
+                        job["status"] = "error"
+                        job["error"] = "Загрузка прервалась при перезапуске. Нажмите «Повторить»."
+                    for t in job["tracks"]:
+                        if t["status"] in ("queued", "downloading", "converting"):
+                            t["status"] = "error"
+                    self.jobs[job["id"]] = job
+            except (json.JSONDecodeError, KeyError):
+                pass
+        self._dirty = False
+        threading.Thread(target=self._saver, daemon=True).start()
+        self.workers: list[threading.Thread] = []
+        for _ in range(max(1, cfg.parallel)):
+            th = threading.Thread(target=self._worker, daemon=True)
+            th.start()
+            self.workers.append(th)
+
+    # persistence -------------------------------------------------------
+    def touch(self) -> None:
+        self._dirty = True
+
+    def _saver(self) -> None:
+        while True:
+            time.sleep(1.5)
+            if self._dirty:
+                self._dirty = False
+                with self.lock:
+                    data = json.dumps(list(self.jobs.values()), ensure_ascii=False)
+                tmp = JOBS_FILE.with_suffix(".tmp")
+                tmp.write_text(data)
+                tmp.replace(JOBS_FILE)
+
+    # api ---------------------------------------------------------------
+    def snapshot(self) -> list[dict]:
+        with self.lock:
+            return sorted((json.loads(json.dumps(j)) for j in self.jobs.values()),
+                          key=lambda j: j["created"], reverse=True)
+
+    def add(self, url: str, fmt: str | None) -> dict:
+        url = url.strip()
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("Это не похоже на ссылку. Вставьте адрес, который начинается с https://")
+        job = {
+            "id": uuid.uuid4().hex[:12], "url": url, "format": fmt if fmt in FORMATS else self.cfg.format,
+            "status": "queued", "kind": "track", "title": url, "artist": "", "thumb": None,
+            "error": None, "tracks": [], "created": time.time(), "folder": None,
+        }
+        with self.lock:
+            self.jobs[job["id"]] = job
+        self.touch()
+        self.queue.put(job["id"])
+        return job
+
+    def retry(self, job_id: str) -> None:
+        with self.lock:
+            job = self.jobs[job_id]
+            job["status"], job["error"] = "queued", None
+            self.cancel.discard(job_id)
+        self.touch()
+        self.queue.put(job_id)
+
+    def stop(self, job_id: str) -> None:
+        with self.lock:
+            self.cancel.add(job_id)
+            job = self.jobs.get(job_id)
+            if job and job["status"] == "queued":
+                job["status"] = "cancelled"
+        self.touch()
+
+    def remove(self, job_id: str, delete_files: bool) -> None:
+        self.stop(job_id)
+        with self.lock:
+            job = self.jobs.pop(job_id, None)
+        if job and delete_files:
+            for t in job["tracks"]:
+                if t.get("file"):
+                    Path(t["file"]).unlink(missing_ok=True)
+        self.touch()
+
+    def track(self, track_id: str) -> dict | None:
+        with self.lock:
+            for job in self.jobs.values():
+                for t in job["tracks"]:
+                    if t["id"] == track_id:
+                        return t
+        return None
+
+    # worker ------------------------------------------------------------
+    def _worker(self) -> None:
+        while True:
+            job_id = self.queue.get()
+            with self.lock:
+                job = self.jobs.get(job_id)
+                if not job or job_id in self.cancel or job["status"] != "queued":
+                    continue
+                job["status"] = "fetching"
+            self.touch()
+            try:
+                if "spotify.com" in urlparse(job["url"]).netloc:
+                    self._run_spotdl(job)
+                else:
+                    self._run_ytdlp(job)
+            except Cancelled:
+                with self.lock:
+                    job["status"] = "cancelled"
+            except Exception as e:  # noqa: BLE001 — surface any failure to the UI
+                with self.lock:
+                    job["status"] = "error"
+                    job["error"] = humanize_error(e)
+            self.touch()
+
+    def _check(self, job: dict) -> None:
+        if job["id"] in self.cancel:
+            raise Cancelled()
+
+    def _run_ytdlp(self, job: dict) -> None:
+        if yt_dlp is None:
+            raise RuntimeError("Не установлен yt-dlp: sudo pacman -S yt-dlp")
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": "in_playlist",
+                               "skip_download": True}) as ydl:
+            info = ydl.extract_info(job["url"], download=False)
+        self._check(job)
+
+        entries = info.get("entries")
+        is_list = entries is not None
+        entries = [e for e in (entries or [info]) if e]
+        if not entries:
+            raise RuntimeError("По ссылке не нашлось ни одного трека.")
+
+        music = Path(self.cfg.music_dir).expanduser()
+        folder = music / (safe_name(info.get("title") or "Плейлист") if is_list else "Синглы")
+        folder.mkdir(parents=True, exist_ok=True)
+
+        with self.lock:
+            job["kind"] = "playlist" if is_list else "track"
+            job["title"] = info.get("title") or job["url"]
+            job["artist"] = info.get("uploader") or info.get("channel") or info.get("artist") or ""
+            job["thumb"] = best_thumb(info) or best_thumb(entries[0])
+            job["folder"] = str(folder)
+            if not job["tracks"]:
+                for e in entries:
+                    job["tracks"].append({
+                        "id": uuid.uuid4().hex[:12], "job": job["id"],
+                        "src": e.get("url") or e.get("webpage_url") or job["url"],
+                        "title": e.get("title") or "Трек", "artist": e.get("uploader") or e.get("channel") or "",
+                        "thumb": best_thumb(e), "duration": e.get("duration"),
+                        "status": "queued", "progress": 0.0, "file": None, "size": None,
+                    })
+            job["status"] = "downloading"
+        self.touch()
+
+        failed = 0
+        for t in job["tracks"]:
+            if t["status"] == "done" and t.get("file") and Path(t["file"]).exists():
+                continue
+            self._check(job)
+            try:
+                self._download_one(job, t, folder, single_info=None if is_list else info)
+            except Cancelled:
+                with self.lock:
+                    t["status"] = "cancelled"
+                raise
+            except Exception as e:  # noqa: BLE001
+                failed += 1
+                with self.lock:
+                    t["status"], t["error"] = "error", humanize_error(e)
+            self.touch()
+
+        with self.lock:
+            if failed and failed == len(job["tracks"]):
+                job["status"] = "error"
+                job["error"] = job["tracks"][0].get("error") or "Не удалось скачать треки."
+            else:
+                job["status"] = "done"
+                job["error"] = f"Не скачано: {failed} из {len(job['tracks'])}" if failed else None
+
+    def _download_one(self, job: dict, t: dict, folder: Path, single_info: dict | None) -> None:
+        fmt = FORMATS[job["format"]]
+
+        def hook(d: dict) -> None:
+            self._check(job)
+            with self.lock:
+                if d["status"] == "downloading":
+                    total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                    t["status"] = "downloading"
+                    t["progress"] = round(min(0.97, d.get("downloaded_bytes", 0) / total), 3) if total else t["progress"]
+                    t["speed"] = d.get("speed")
+                elif d["status"] == "finished":
+                    t["status"], t["progress"] = "converting", 0.98
+            self._dirty = True
+
+        def pp_hook(d: dict) -> None:
+            if d["status"] == "started":
+                with self.lock:
+                    t["status"] = "converting"
+
+        pps = [
+            {"key": "FFmpegExtractAudio", "preferredcodec": fmt["codec"], "preferredquality": fmt["quality"]},
+            {"key": "FFmpegMetadata", "add_metadata": True},
+        ]
+        opts = {
+            "quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True,
+            "format": "bestaudio[ext=m4a]/bestaudio/best",
+            "outtmpl": str(folder / "%(artist,creator,uploader&{} - |)s%(track,title)s.%(ext)s"),
+            "restrictfilenames": False, "windowsfilenames": True,
+            "progress_hooks": [hook], "postprocessor_hooks": [pp_hook],
+            "postprocessors": pps, "writethumbnail": False,
+            "overwrites": False, "continuedl": True,
+        }
+        if self.cfg.embed_cover and fmt["codec"] in ("mp3", "flac", "m4a", "opus"):
+            opts["writethumbnail"] = True
+            pps.append({"key": "FFmpegThumbnailsConvertor", "format": "jpg", "when": "before_dl"})
+            pps.append({"key": "EmbedThumbnail", "already_have_thumbnail": False})
+
+        with self.lock:
+            t["status"], t["progress"], t["error"] = "downloading", 0.0, None
+        try:
+            info = self._ydl_download(opts, t["src"])
+        except Exception as e:  # noqa: BLE001
+            # cover embedding needs mutagen/AtomicParsley for some formats — retry without it
+            if opts["writethumbnail"] and "thumbnail" in str(e).lower():
+                opts["writethumbnail"] = False
+                opts["postprocessors"] = pps[:2]
+                info = self._ydl_download(opts, t["src"])
+            else:
+                raise
+
+        if info.get("entries"):  # some extractors still wrap the single track
+            info = next((e for e in info["entries"] if e), info)
+        path = None
+        for rd in info.get("requested_downloads") or []:
+            path = rd.get("filepath") or path
+        if not path or not Path(path).exists():
+            raise RuntimeError("Файл не появился после конвертации — проверьте, что установлен ffmpeg.")
+        with self.lock:
+            t.update({
+                "status": "done", "progress": 1.0, "file": path, "size": Path(path).stat().st_size,
+                "title": info.get("track") or info.get("title") or t["title"],
+                "artist": info.get("artist") or info.get("creator") or info.get("uploader") or t["artist"],
+                "album": info.get("album"), "duration": info.get("duration") or t["duration"],
+                "thumb": best_thumb(info) or t["thumb"], "speed": None,
+            })
+            if single_info is not None:
+                job["title"], job["artist"] = t["title"], t["artist"]
+
+    @staticmethod
+    def _ydl_download(opts: dict, url: str) -> dict:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(url, download=True)
+
+    def _run_spotdl(self, job: dict) -> None:
+        exe = shutil.which("spotdl")
+        if not exe:
+            raise RuntimeError("Для ссылок Spotify нужен spotdl: yay -S spotdl (или pipx install spotdl).")
+        music = Path(self.cfg.music_dir).expanduser()
+        folder = music / "Spotify"
+        folder.mkdir(parents=True, exist_ok=True)
+        before = {p for p in folder.rglob("*") if p.suffix in AUDIO_EXT}
+        fmt = job["format"] if job["format"] in ("mp3", "m4a", "opus", "flac") else "mp3"
+        with self.lock:
+            job.update(status="downloading", kind="playlist", folder=str(folder),
+                       title="Spotify", artist="spotdl подбирает треки")
+        self.touch()
+        proc = subprocess.Popen(
+            [exe, "download", job["url"], "--format", fmt, "--output",
+             str(folder / "{list-name}/{artists} - {title}.{output-ext}")],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert proc.stdout
+        for line in proc.stdout:
+            if job["id"] in self.cancel:
+                proc.terminate()
+                raise Cancelled()
+            line = line.strip()
+            if line:
+                with self.lock:
+                    job["artist"] = line[:140]
+                self.touch()
+        proc.wait()
+        new = sorted(p for p in folder.rglob("*") if p.suffix in AUDIO_EXT and p not in before)
+        with self.lock:
+            for p in new:
+                artist, _, title = p.stem.partition(" - ")
+                job["tracks"].append({
+                    "id": uuid.uuid4().hex[:12], "job": job["id"], "src": job["url"],
+                    "title": title or p.stem, "artist": artist if title else "", "thumb": None,
+                    "duration": None, "status": "done", "progress": 1.0, "file": str(p),
+                    "size": p.stat().st_size,
+                })
+            if new:
+                job["title"] = new[0].parent.name if len(new) > 1 else job["tracks"][-1]["title"]
+                job["artist"] = f"{len(new)} трек(ов) через spotdl"
+                job["kind"] = "playlist" if len(new) > 1 else "track"
+                job["status"] = "done"
+            else:
+                job["status"] = "error"
+                job["error"] = "spotdl ничего не скачал. Проверьте ссылку или обновите spotdl."
+
+
+def humanize_error(e: Exception) -> str:
+    msg = str(e).replace("ERROR: ", "").strip()
+    low = msg.lower()
+    if "unsupported url" in low:
+        return "Этот сайт не поддерживается. Подойдут YouTube, YouTube Music, SoundCloud, Bandcamp и др."
+    if "drm" in low:
+        return "Трек защищён DRM — его нельзя скачать."
+    if "private" in low:
+        return "Это приватное видео или плейлист — откройте к нему доступ по ссылке."
+    if "ffmpeg" in low and "not found" in low:
+        return "Не найден ffmpeg: sudo pacman -S ffmpeg"
+    if "unable to connect to proxy" in low or "connection" in low and ("refused" in low or "failed" in low) \
+            or "name or service not known" in low or "timed out" in low:
+        return "Нет доступа к сайту. Проверьте интернет на компьютере (или VPN) и попробуйте снова."
+    if "sign in to confirm" in low or "login required" in low or "sign in" in low:
+        return "Сайт просит войти в аккаунт. Попробуйте другую ссылку или обновите yt-dlp."
+    return msg[:300] or e.__class__.__name__
+
+
+# ----------------------------------------------------------------------- http
+def lan_addresses() -> list[str]:
+    ips = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=2)
+        ips.update(x for x in out.stdout.split() if "." in x)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return sorted(i for i in ips if not i.startswith("127."))
+
+
+def qr_svg(text: str) -> str | None:
+    exe = shutil.which("qrencode")
+    if not exe:
+        return None
+    try:
+        out = subprocess.run([exe, "-t", "SVG", "-m", "1", "--rle", "-o", "-", text],
+                             capture_output=True, text=True, timeout=3)
+        return out.stdout if out.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def make_handler(cfg: Config, store: Store, port: int):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "Glasswave/1.0"
+
+        def log_message(self, fmt, *args):  # quieter logs
+            if os.environ.get("GLASSWAVE_DEBUG"):
+                super().log_message(fmt, *args)
+
+        # helpers -------------------------------------------------------
+        @property
+        def local(self) -> bool:
+            return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+        def authed(self, qs: dict) -> bool:
+            tok = self.headers.get("X-Token") or (qs.get("t") or [""])[0]
+            return self.local or secrets.compare_digest(tok, cfg.token)
+
+        def send_json(self, data, code=200) -> None:
+            body = json.dumps(data, ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def fail(self, code: int, msg: str) -> None:
+            self.send_json({"error": msg}, code)
+
+        def body(self) -> dict:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not n:
+                return {}
+            return json.loads(self.rfile.read(min(n, 1 << 20)) or b"{}")
+
+        def send_file(self, path: Path, name: str | None = None, attach=False) -> None:
+            ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            size = path.stat().st_size
+            rng = self.headers.get("Range")
+            start, end = 0, size - 1
+            if rng and rng.startswith("bytes="):
+                a, _, b = rng[6:].partition("-")
+                start = int(a) if a else max(0, size - int(b))
+                end = int(b) if a and b else size - 1
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start + 1))
+            if attach:
+                fname = name or path.name
+                ascii_name = fname.encode("ascii", "ignore").decode() or "track"
+                self.send_header("Content-Disposition",
+                                 f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(fname)}")
+            self.end_headers()
+            with path.open("rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(65536, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+
+        # routing -------------------------------------------------------
+        def do_GET(self):
+            u = urlparse(self.path)
+            qs = parse_qs(u.query)
+            p = u.path
+            if not p.startswith("/api/"):
+                return self.static(p)
+            if not self.authed(qs):
+                return self.fail(401, "Нужен код доступа. Откройте ссылку из окна Glasswave на компьютере.")
+            if p == "/api/state":
+                return self.send_json({"jobs": store.snapshot(), "settings": cfg.public()})
+            if p == "/api/pair":
+                urls = [f"http://{ip}:{port}/?t={cfg.token}" for ip in lan_addresses()]
+                return self.send_json({"urls": urls, "qr": qr_svg(urls[0]) if urls else None})
+            if p.startswith("/api/file/"):
+                t = store.track(p.rsplit("/", 1)[-1])
+                if not t or not t.get("file") or not Path(t["file"]).exists():
+                    return self.fail(404, "Файл не найден — возможно, его удалили с диска.")
+                return self.send_file(Path(t["file"]), attach="dl" in qs)
+            if p.startswith("/api/zip/"):
+                return self.send_zip(p.rsplit("/", 1)[-1])
+            return self.fail(404, "Нет такого адреса")
+
+        def do_POST(self):
+            u = urlparse(self.path)
+            if not self.authed(parse_qs(u.query)):
+                return self.fail(401, "Нужен код доступа.")
+            try:
+                data = self.body()
+            except json.JSONDecodeError:
+                return self.fail(400, "Некорректный запрос")
+            p = u.path
+            try:
+                if p == "/api/jobs":
+                    urls = [x for x in str(data.get("url", "")).split() if x]
+                    if not urls:
+                        return self.fail(400, "Вставьте ссылку на трек или плейлист.")
+                    jobs = [store.add(x, data.get("format")) for x in urls]
+                    return self.send_json({"jobs": jobs}, 201)
+                if p == "/api/settings":
+                    cfg.update(data)
+                    return self.send_json(cfg.public())
+                parts = p.strip("/").split("/")  # api/jobs/<id>/<action>
+                if len(parts) == 4 and parts[1] == "jobs":
+                    jid, action = parts[2], parts[3]
+                    if jid not in store.jobs:
+                        return self.fail(404, "Загрузка не найдена")
+                    if action == "cancel":
+                        store.stop(jid)
+                    elif action == "retry":
+                        store.retry(jid)
+                    elif action == "delete":
+                        store.remove(jid, bool(data.get("files")))
+                    else:
+                        return self.fail(404, "Неизвестное действие")
+                    return self.send_json({"ok": True})
+            except ValueError as e:
+                return self.fail(400, str(e))
+            return self.fail(404, "Нет такого адреса")
+
+        def send_zip(self, job_id: str) -> None:
+            job = store.jobs.get(job_id)
+            files = [Path(t["file"]) for t in (job or {}).get("tracks", [])
+                     if t.get("file") and Path(t["file"]).exists()]
+            if not files:
+                return self.fail(404, "В этом плейлисте пока нет скачанных треков.")
+            with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
+                with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+                    for f in files:
+                        z.write(f, f.name)
+            try:
+                self.send_file(Path(tmp.name), name=f"{safe_name(job['title'])}.zip", attach=True)
+            finally:
+                os.unlink(tmp.name)
+
+        def static(self, p: str) -> None:
+            if p in ("", "/"):
+                p = "/index.html"
+            target = (WEB_DIR / p.lstrip("/")).resolve()
+            if WEB_DIR.resolve() not in target.parents or not target.is_file():
+                target = WEB_DIR / "index.html"
+            ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            if target.suffix == ".webmanifest":
+                ctype = "application/manifest+json"
+            data = target.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text") else ""))
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
+
+    return Handler
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="glasswave-server", description="Glasswave music downloader server")
+    ap.add_argument("--host", default=os.environ.get("GLASSWAVE_HOST", "0.0.0.0"),
+                    help="адрес; 127.0.0.1 — только этот компьютер, без доступа с iPhone")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("GLASSWAVE_PORT", 8765)))
+    ap.add_argument("--print-pair", action="store_true", help="показать ссылку для iPhone и выйти")
+    args = ap.parse_args()
+
+    cfg = Config()
+    if args.print_pair:
+        for ip in lan_addresses():
+            url = f"http://{ip}:{args.port}/?t={cfg.token}"
+            print(url)
+            if shutil.which("qrencode"):
+                subprocess.run(["qrencode", "-t", "ansiutf8", url])
+        return
+
+    store = Store(cfg)
+    srv = ThreadingHTTPServer((args.host, args.port), make_handler(cfg, store, args.port))
+    srv.daemon_threads = True
+    print(f"Glasswave: http://127.0.0.1:{args.port}")
+    for ip in lan_addresses():
+        print(f"  iPhone:  http://{ip}:{args.port}/?t={cfg.token}")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

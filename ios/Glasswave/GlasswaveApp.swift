@@ -1,0 +1,62 @@
+import SwiftUI
+
+@main
+struct GlasswaveApp: App {
+    @State private var server = Server()
+    @State private var library = Library()
+    @State private var player = Player()
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(server)
+                .environment(library)
+                .environment(player)
+                .preferredColorScheme(.dark)
+                .tint(Palette.ink)
+        }
+    }
+}
+
+struct RootView: View {
+    @Environment(Server.self) private var server
+    @Environment(Library.self) private var library
+    @Environment(Player.self) private var player
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("autoSave") private var autoSave = true
+
+    var body: some View {
+        @Bindable var player = player
+        TabView {
+            DownloadView()
+                .tabItem { Label("Скачать", systemImage: "arrow.down.circle") }
+                .badge(server.jobs.filter(\.isActive).count)
+            LibraryView()
+                .tabItem { Label("Медиатека", systemImage: "music.note.list") }
+            SettingsView()
+                .tabItem { Label("Настройки", systemImage: "gearshape") }
+        }
+        .sheet(isPresented: $player.showFullPlayer) {
+            NowPlayingView()
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(.clear)
+        }
+        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: player.current?.id)
+        .onAppear {
+            player.artworkProvider = { [weak library] track in library?.artwork(for: track) }
+            server.startPolling()
+        }
+        .onChange(of: server.jobs) { _, jobs in
+            if autoSave { library.autoSave(jobs: jobs, server: server) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // No polling in the background; the player keeps working offline.
+            if phase == .active {
+                server.startPolling()
+                if autoSave { library.autoSave(jobs: server.jobs, server: server) }
+            } else if phase == .background {
+                server.stopPolling()
+            }
+        }
+    }
+}
