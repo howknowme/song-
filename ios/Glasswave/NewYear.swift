@@ -275,51 +275,69 @@ final class NYBranch: NYPiece {
     }
 }
 
-/// The garland over the tab bar: a fir rope pinned at four points, with lights and ornaments.
+/// The garland on the tab bar: a fir festoon pinned at the bar's ends and between the tabs, draped in
+/// three swags, with bows on the pins, ornaments between tabs, lights, and two tails down the sides.
 final class NYGarland: NYPiece {
     private var p: [CGPoint] = []
     private var o: [CGPoint] = []
     private var pinned: Set<Int> = []
-    private var seg: CGFloat = 12
+    private var links: [(Int, Int, CGFloat)] = []
+    private var rope: [Int] = []
+    private var tails: [[Int]] = []
+    private var pins: [CGPoint] = []
     private var hangers: [NYHanger] = []
     private(set) var bar: CGRect = .zero
 
     override init(still: Bool) { super.init(still: still) }
 
+    private func add(_ pt: CGPoint, pinned isPinned: Bool = false) -> Int {
+        p.append(pt)
+        o.append(pt)
+        if isPinned { pinned.insert(p.count - 1) }
+        return p.count - 1
+    }
+
+    /// `bar` is the visible tab bar: the floating capsule on iOS 26, the whole bar before that.
     func layout(bar: CGRect) {
         guard bar != self.bar, bar.width > 0 else { return }
         self.bar = bar
-        let y = bar.minY - 3
-        let xs = [0.03, 1.0 / 3, 2.0 / 3, 0.97].map { bar.minX + bar.width * $0 }
-        p = []
-        pinned = []
+        p = []; o = []; pinned = []; links = []; rope = []; tails = []
+        let y = bar.minY - 6
+        let xs: [CGFloat] = [bar.minX + 2, bar.minX + bar.width / 3, bar.minX + bar.width * 2 / 3, bar.maxX - 2]
+        pins = xs.map { CGPoint(x: $0, y: y) }
+        rope.append(add(pins[0], pinned: true))
         for k in 0..<3 {
             let span = xs[k + 1] - xs[k]
-            let n = min(16, max(6, Int(span / 12)))
-            seg = span * 1.012 / CGFloat(n)
-            for j in 0..<n {
-                if j == 0 { pinned.insert(p.count) }
-                p.append(CGPoint(x: xs[k] + span * CGFloat(j) / CGFloat(n), y: y))
+            let n = max(6, Int((span / 10).rounded()))
+            let seg = span * 1.03 / CGFloat(n)
+            for j in 1...n {
+                let i = add(CGPoint(x: xs[k] + span * CGFloat(j) / CGFloat(n), y: y), pinned: j == n)
+                links.append((rope[rope.count - 1], i, seg))
+                rope.append(i)
             }
         }
-        pinned.insert(p.count)
-        p.append(CGPoint(x: xs[3], y: y))
-        o = p
-        let kinds: [NYKind] = [.star, .ball(.cranberry), .icicle, .ball(.champagne)]
-        hangers = xs.enumerated().map { i, x in
-            NYHanger(kind: kinds[i], anchor: CGPoint(x: x, y: y + 1), length: i % 3 == 0 ? 10 : 16,
-                     radius: kinds[i].isIcicle ? 7 : 9, still: still)
+        for (end, dir) in [(rope[0], CGFloat(-1)), (rope[rope.count - 1], CGFloat(1))] {
+            var tail = [end]
+            for j in 1...4 {
+                let i = add(p[end] + CGPoint(x: dir * 2 * CGFloat(j), y: 8 * CGFloat(j)))
+                links.append((tail[tail.count - 1], i, 8.5))
+                tail.append(i)
+            }
+            tails.append(tail)
         }
-        if still { settle() }
+        hangers = [NYHanger(kind: .ball(.cranberry), anchor: pins[1] + CGPoint(x: 0, y: 3), length: 9, radius: 8, still: still),
+                   NYHanger(kind: .ball(.champagne), anchor: pins[2] + CGPoint(x: 0, y: 3), length: 9, radius: 8, still: still)]
+        settle()
     }
 
-    func pluck(x: CGFloat) {
+    func pluck(tab: Int) {
         guard !still, !p.isEmpty else { return }
+        let x = bar.minX + bar.width * (CGFloat(tab) + 0.5) / 3
         for i in p.indices where !pinned.contains(i) {
-            let k = max(0, 1 - abs(p[i].x - x) / 70)
-            o[i].y += 6 * k
+            let k = max(0, 1 - abs(p[i].x - x) / (bar.width / 4))
+            o[i].y += 5 * k
         }
-        for h in hangers where abs(h.anchor.x - x) < bar.width * 0.2 { h.kick() }
+        for h in hangers where abs(h.anchor.x - x) < bar.width * 0.3 { h.kick() }
     }
 
     override func advance(to time: TimeInterval, origin: CGPoint, kicks: Int) {
@@ -335,23 +353,92 @@ final class NYGarland: NYPiece {
             p[i] = p[i] + v + force * 0.5
         }
         for _ in 0..<24 {
-            for i in 1..<p.count {
-                let a = pinned.contains(i - 1), b = pinned.contains(i)
-                if a && b { continue }
-                link(&p, i - 1, i, seg, a ? 0 : (b ? 1 : 0.5), b ? 0 : (a ? 1 : 0.5))
+            for (a, b, rest) in links {
+                let pa = pinned.contains(a), pb = pinned.contains(b)
+                link(&p, a, b, rest, pa ? 0 : (pb ? 1 : 0.5), pb ? 0 : (pa ? 1 : 0.5))
             }
         }
     }
 
     override func draw(_ ctx: inout GraphicsContext, time: TimeInterval) {
-        guard p.count > 1 else { return }
-        drawFir(&ctx, p, scale: 0.85, even: true)
-        for i in stride(from: 1, to: p.count, by: 2) where !pinned.contains(i) {
-            let flicker = 0.72 + 0.28 * sin(time * 1.7 + Double(i) * 1.3)
-            drawBulb(&ctx, at: p[i] + CGPoint(x: 0, y: 2), tone: bulbTones[(i / 2) % bulbTones.count], glow: flicker)
+        guard !rope.isEmpty else { return }
+        for tail in tails { drawFestoon(&ctx, tail.map { p[$0] }, scale: 0.9) }
+        drawFestoon(&ctx, rope.map { p[$0] }, scale: 1)
+        for (k, i) in rope.enumerated() where k % 2 == 1 && !pinned.contains(i) {
+            let flicker = 0.7 + 0.3 * sin(time * 1.6 + Double(k) * 1.9)
+            drawBulb(&ctx, at: p[i] + CGPoint(x: 0, y: 4), tone: bulbTones[(k / 2) % bulbTones.count], glow: flicker)
         }
         for h in hangers { h.draw(&ctx, time: time) }
+        for pin in pins { drawBow(&ctx, at: pin) }
     }
+}
+
+/// A thick fir rope: four layers of needles fanned both ways, with a few flecks of snow on top.
+private func drawFestoon(_ ctx: inout GraphicsContext, _ pts: [CGPoint], scale: CGFloat) {
+    guard pts.count > 1 else { return }
+    var twig = Path()
+    twig.addLines(pts)
+    ctx.stroke(twig, with: .color(Color(red: 0.24, green: 0.17, blue: 0.11)), style: StrokeStyle(lineWidth: 1.8 * scale, lineCap: .round))
+    let tones = [Color(red: 0.078, green: 0.157, blue: 0.122), Color(red: 0.141, green: 0.271, blue: 0.184),
+                 Color(red: 0.247, green: 0.420, blue: 0.310), Color(red: 0.435, green: 0.604, blue: 0.478)]
+    for (layer, tone) in tones.enumerated() {
+        var needles = Path()
+        let base = (10.5 - CGFloat(layer) * 1.9) * scale
+        for i in 1..<pts.count {
+            let a = pts[i - 1], d = pts[i] - pts[i - 1]
+            let len = max(d.length, 0.001)
+            let u = CGPoint(x: d.x / len, y: d.y / len)
+            let count = max(2, Int((len / 2).rounded()))
+            for k in 0..<count {
+                let q = a + d * (CGFloat(k) / CGFloat(count))
+                let size = base * (0.8 + 0.2 * CGFloat((k * 7 + i * 3) % 5) / 4)
+                for side in [-1.0, 1.0] as [CGFloat] {
+                    for spread in [0.75, 1.25] as [CGFloat] {
+                        let ang = side * (spread + CGFloat(layer) * 0.08)
+                        let dir = CGPoint(x: u.x * cos(ang) - u.y * sin(ang), y: u.x * sin(ang) + u.y * cos(ang))
+                        needles.move(to: q)
+                        needles.addLine(to: q + dir * (size * (spread > 1 ? 0.7 : 1)))
+                    }
+                }
+            }
+        }
+        let width = (1.3 - CGFloat(layer) * 0.18) * scale + 0.25
+        ctx.stroke(needles, with: .color(tone), style: StrokeStyle(lineWidth: width, lineCap: .round))
+    }
+    var snow = Path()
+    for i in 1..<pts.count where (i * 5) % 7 <= 2 {
+        let t = CGFloat((i * 37) % 10) / 10
+        let q = pts[i - 1] + (pts[i] - pts[i - 1]) * t
+        let w = 2.4 + CGFloat((i * 13) % 3)
+        snow.addEllipse(in: CGRect(x: q.x - w / 2, y: q.y - 4 * scale - 0.8, width: w, height: 1.6))
+    }
+    ctx.fill(snow, with: .color(.white.opacity(0.5)))
+}
+
+/// A velvet bow covering a pin.
+private func drawBow(_ ctx: inout GraphicsContext, at c: CGPoint) {
+    let velvet = NYTone.cranberry
+    var g = ctx
+    g.translateBy(x: c.x, y: c.y)
+    var ribbons = Path()
+    ribbons.move(to: CGPoint(x: -1.5, y: 0))
+    ribbons.addLine(to: CGPoint(x: -5, y: 10))
+    ribbons.addLine(to: CGPoint(x: -2, y: 9))
+    ribbons.addLine(to: CGPoint(x: 0, y: 2))
+    ribbons.addLine(to: CGPoint(x: 2, y: 9))
+    ribbons.addLine(to: CGPoint(x: 5, y: 10))
+    ribbons.addLine(to: CGPoint(x: 1.5, y: 0))
+    ribbons.closeSubpath()
+    g.fill(ribbons, with: .color(velvet.dark(0.15)))
+    for side in [-1.0, 1.0] as [CGFloat] {
+        var loop = g
+        loop.translateBy(x: side * 6, y: -1)
+        loop.rotate(by: .radians(Double(side) * 0.3))
+        let rect = CGRect(x: -6, y: -3.6, width: 12, height: 7.2)
+        loop.fill(Path(ellipseIn: rect), with: .linearGradient(Gradient(colors: [velvet.light(0.25), velvet.color, velvet.dark(0.35)]),
+                                                               startPoint: CGPoint(x: 0, y: -3.6), endPoint: CGPoint(x: 0, y: 3.6)))
+    }
+    g.fill(Path(ellipseIn: CGRect(x: -2.6, y: -3.6, width: 5.2, height: 5.2)), with: .color(velvet.light(0.15)))
 }
 
 private extension NYKind {
@@ -624,8 +711,7 @@ struct NYGarlandOverlay: View {
         .accessibilityHidden(true)
         .onAppear { if garland == nil { garland = NYGarland(still: reduceMotion) } }
         .onChange(of: tab) { _, newTab in
-            guard bar.width > 0 else { return }
-            garland?.pluck(x: bar.minX + bar.width * (CGFloat(newTab) + 0.5) / 3)
+            garland?.pluck(tab: newTab)
         }
     }
 }
@@ -663,7 +749,23 @@ private struct NYTabBarProbe: UIViewRepresentable {
             guard let window, let bar = Self.tabBar(in: window), !bar.isHidden, bar.alpha > 0.01 else { return }
             let f = bar.convert(bar.bounds, to: window)
             guard f.width > 0, f.minY < window.bounds.height else { return }
-            onFrame?(f)
+            onFrame?(Self.capsule(in: bar, window: window) ?? f.insetBy(dx: 16, dy: 0))
+        }
+
+        /// iOS 26 draws the tabs in a floating glass capsule inside the bar: the widest bar-high view narrower than the bar.
+        private static func capsule(in bar: UITabBar, window: UIWindow) -> CGRect? {
+            var best: CGRect?
+            func walk(_ view: UIView, depth: Int) {
+                guard depth < 6 else { return }
+                for sub in view.subviews where !sub.isHidden {
+                    let f = sub.convert(sub.bounds, to: window)
+                    if f.height >= 44, f.height <= 90, f.width >= 150, f.width < bar.bounds.width - 24,
+                       f.width > (best?.width ?? 0) { best = f }
+                    walk(sub, depth: depth + 1)
+                }
+            }
+            walk(bar, depth: 0)
+            return best
         }
 
         private static func tabBar(in view: UIView) -> UITabBar? {
