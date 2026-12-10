@@ -83,6 +83,14 @@ private extension CGPoint {
 }
 
 /// Keeps two points `rest` apart. `wa`/`wb` say how much each one moves (0 = pinned).
+/// Same as `constrain`, for two points of one array.
+private func link(_ pts: inout [CGPoint], _ i: Int, _ j: Int, _ rest: CGFloat, _ wa: CGFloat = 0.5, _ wb: CGFloat = 0.5) {
+    var a = pts[i], b = pts[j]
+    constrain(&a, &b, rest, wa, wb)
+    pts[i] = a
+    pts[j] = b
+}
+
 private func constrain(_ a: inout CGPoint, _ b: inout CGPoint, _ rest: CGFloat, _ wa: CGFloat = 0.5, _ wb: CGFloat = 0.5) {
     let d = b - a
     let len = max(d.length, 0.0001)
@@ -163,10 +171,11 @@ final class NYHanger: NYPiece {
             p[i] = p[i] + v + force * (i == 2 ? 1 : 0.6)
         }
         for _ in 0..<8 {
-            var a = anchor
-            constrain(&a, &p[0], seg, 0, 1)
-            constrain(&p[0], &p[1], seg)
-            constrain(&p[1], &p[2], seg)
+            var a = anchor, first = p[0]
+            constrain(&a, &first, seg, 0, 1)
+            p[0] = first
+            link(&p, 0, 1, seg)
+            link(&p, 1, 2, seg)
         }
     }
 
@@ -243,7 +252,7 @@ final class NYBranch: NYPiece {
                 let a = prevAngle + rest[i == 1 ? 0 : i]
                 let target = p[i - 1] + CGPoint(x: cos(a), y: sin(a)) * seg
                 p[i] = p[i] + (target - p[i]) * 0.22
-                constrain(&p[i - 1], &p[i], seg, 0, 1)
+                link(&p, i - 1, i, seg, 0, 1)
             }
         }
     }
@@ -329,7 +338,7 @@ final class NYGarland: NYPiece {
             for i in 1..<p.count {
                 let a = pinned.contains(i - 1), b = pinned.contains(i)
                 if a && b { continue }
-                constrain(&p[i - 1], &p[i], seg, a ? 0 : (b ? 1 : 0.5), b ? 0 : (a ? 1 : 0.5))
+                link(&p, i - 1, i, seg, a ? 0 : (b ? 1 : 0.5), b ? 0 : (a ? 1 : 0.5))
             }
         }
     }
