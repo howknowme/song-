@@ -125,56 +125,87 @@ enum YouTubeSource {
         try await candidates(query, duration: duration).first
     }
 
-    /// Video ids that likely are this song, best first (YouTube Music songs, then regular videos).
-    static func candidates(_ query: String, duration: Double?) async throws -> [String] {
-        let music = (try? await musicSearch(query, duration: duration)) ?? []
-        let web = (try? await webSearch(query, duration: duration)) ?? []
-        var seen = Set<String>()
-        // interleave so one unplayable kind of result doesn't hide the other
-        var out: [String] = []
-        for i in 0..<max(music.count, web.count) {
-            for list in [music, web] where i < list.count && seen.insert(list[i]).inserted { out.append(list[i]) }
+    struct Candidate { let id: String; let title: String; let channel: String; let dur: Double?; let music: Bool }
+
+    /// Video ids that likely are this song, best first. YouTube Music "songs" are the official audio
+    /// (what Spotify plays); regular videos only fill in when those don't match.
+    static func candidates(_ query: String, duration: Double?, title: String? = nil, artist: String? = nil) async throws -> [String] {
+        async let music = (try? await musicSearch(query)) ?? []
+        async let web = (try? await webSearch(query)) ?? []
+        var all: [Candidate] = []
+        for c in await music + web where !all.contains(where: { $0.id == c.id }) { all.append(c) }
+        let ranked = all.map { ($0, score($0, duration: duration, title: title, artist: artist)) }.sorted { $0.1 > $1.1 }
+        let good = ranked.filter { $0.1 > -60 }
+        return (good.isEmpty ? Array(ranked.prefix(3)) : Array(good.prefix(6))).map { $0.0.id }
+    }
+
+    private static let unwanted = ["live", "cover", "karaoke", "instrumental", "remix", "sped up", "speed up", "slowed",
+                                   "nightcore", "8d", "reverb", "bass boosted", "acoustic", "piano version", "лайв", "кавер",
+                                   "минус", "ремикс"]
+
+    private static func norm(_ s: String) -> String {
+        s.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// Same rules as the computer's server: duration first, then official audio, then the title.
+    static func score(_ c: Candidate, duration: Double?, title: String?, artist: String?) -> Double {
+        var s = 0.0
+        if let target = duration, target > 0 {
+            if let d = c.dur {
+                let diff = abs(d - target)
+                s += diff <= 2 ? 50 : diff <= 5 ? 35 : diff <= 10 ? 15 : diff <= 30 ? -10 : -50
+            } else { s -= 5 }
         }
-        return out
+        if c.music { s += 15 }
+        let name = " " + norm(c.title) + " "
+        let wanted = " " + norm(title ?? "") + " "
+        for word in unwanted where name.contains(" \(word) ") && !wanted.contains(" \(word) ") { s -= 40 }
+        if let title, !title.isEmpty {
+            let t = norm(title.components(separatedBy: " (")[0].components(separatedBy: " - ")[0])
+            if !t.isEmpty && name.contains(t) { s += 20 }
+        }
+        let channel = norm(c.channel)
+        if c.channel.hasSuffix(" - Topic") { s += 10 }
+        if let artist, let first = artist.components(separatedBy: ",").first.map(norm), !first.isEmpty,
+           channel.contains(first) || name.contains(first) { s += 10 }
+        return s
     }
 
-    private static func rank(_ candidates: [(id: String, dur: Double?)], duration: Double?) -> [String] {
-        let top = Array(candidates.prefix(6))
-        guard let target = duration, target > 0 else { return top.map(\.id) }
-        let close = top.filter { c in c.dur.map { abs($0 - target) <= 12 } ?? false }
-        let rest = top.filter { c in !close.contains { $0.id == c.id } }
-        return (close + rest).map(\.id)
-    }
-
-    private static func musicSearch(_ query: String, duration: Double?) async throws -> [String] {
+    private static func musicSearch(_ query: String) async throws -> [Candidate] {
         let url = URL(string: "https://music.youtube.com/youtubei/v1/search?prettyPrint=false")!
         let resp = try await HTTP.postJSON(url, body: [
             "context": ["client": musicClient],
             "query": query,
             "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D",   // "Songs" filter
         ], headers: ["Origin": "https://music.youtube.com", "Referer": "https://music.youtube.com/"])
-        var candidates: [(id: String, dur: Double?)] = []
+        var out: [Candidate] = []
         for case let r as [String: Any] in JSONWalk.all("musicResponsiveListItemRenderer", in: resp) {
-            guard let id = JSONWalk.first("videoId", in: r) as? String else { continue }
+            guard let id = JSONWalk.first("videoId", in: r) as? String, !out.contains(where: { $0.id == id }) else { continue }
             let texts = JSONWalk.all("text", in: r["flexColumns"] ?? []).compactMap { $0 as? String }
             let dur = texts.lazy.compactMap { JSONWalk.seconds(fromClock: $0) }.first
-            if !candidates.contains(where: { $0.id == id }) { candidates.append((id, dur)) }
+            // first column: title; then "artist • album • 3:33"
+            out.append(Candidate(id: id, title: texts.first ?? "", channel: texts.dropFirst().joined(separator: " "),
+                                 dur: dur, music: true))
+            if out.count >= 8 { break }
         }
-        return rank(candidates, duration: duration)
+        return out
     }
 
-    private static func webSearch(_ query: String, duration: Double?) async throws -> [String] {
+    private static func webSearch(_ query: String) async throws -> [Candidate] {
         let url = URL(string: "https://www.youtube.com/youtubei/v1/search?prettyPrint=false")!
         let resp = try await HTTP.postJSON(url, body: [
             "context": ["client": webClient], "query": query, "params": "EgIQAQ%3D%3D",  // videos only
         ], headers: ["Origin": "https://www.youtube.com", "Referer": "https://www.youtube.com/"])
-        var candidates: [(id: String, dur: Double?)] = []
+        var out: [Candidate] = []
         for case let r as [String: Any] in JSONWalk.all("videoRenderer", in: resp) {
             guard let id = r["videoId"] as? String else { continue }
             let dur = JSONWalk.text(r["lengthText"]).flatMap(JSONWalk.seconds(fromClock:))
-            candidates.append((id, dur))
+            out.append(Candidate(id: id, title: JSONWalk.text(r["title"]) ?? "",
+                                 channel: JSONWalk.text(r["ownerText"]) ?? "", dur: dur, music: false))
+            if out.count >= 8 { break }
         }
-        return rank(candidates, duration: duration)
+        return out
     }
 
     // MARK: Audio stream

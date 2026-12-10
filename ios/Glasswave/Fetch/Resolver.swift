@@ -38,6 +38,15 @@ struct AudioFile: Sendable {
     var remux = false
     /// The real length in seconds, when known (used to trim a remuxed file).
     var duration: Double?
+    /// Tags to write into the file (Spotify songs keep Spotify's names and cover).
+    var tags: FileTags?
+}
+
+struct FileTags: Sendable {
+    var title: String
+    var artist: String
+    var album: String?
+    var artwork: URL?
 }
 
 enum FetchError: LocalizedError {
@@ -85,14 +94,16 @@ enum Resolver {
         case .soundcloud(let id):
             return try await SoundCloudSource.audio(trackID: id, item: item)
         case .search(let query):
-            let hits = try await YouTubeSource.candidates(query, duration: item.duration)
+            let hits = try await YouTubeSource.candidates(query, duration: item.duration, title: item.title, artist: item.artist)
             guard !hits.isEmpty else { throw FetchError.message("Не нашёл эту песню на YouTube Music.") }
             var lastError: Error?
             for hit in hits.prefix(4) {
                 var refined = item
                 refined.source = .youtube(hit)
                 do {
-                    let (file, _) = try await YouTubeSource.audio(videoID: hit, item: refined, keepMetadata: true)
+                    var (file, _) = try await YouTubeSource.audio(videoID: hit, item: refined, keepMetadata: true)
+                    file.tags = FileTags(title: item.title, artist: item.artist, album: item.album,
+                                         artwork: item.thumb.flatMap(URL.init(string:)))
                     return (file, refined)  // keep Spotify's names and duration
                 } catch {
                     lastError = error

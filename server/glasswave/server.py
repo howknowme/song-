@@ -362,14 +362,28 @@ class Store:
 
         with self.lock:
             t["status"], t["progress"], t["error"] = "downloading", 0.0, None
+        tags = None
+        if t.get("query"):  # a Spotify song: find the same recording, keep Spotify's tags and cover
+            if not t.get("matched"):
+                url = match_youtube(t["query"], t.get("duration"), t["title"], t["artist"])
+                if not url:
+                    raise RuntimeError("Не нашёл эту песню на YouTube Music.")
+                with self.lock:
+                    t["src"], t["matched"] = url, True
+            tags = {"title": t["title"], "track": t["title"], "artist": t["artist"], "creator": t["artist"],
+                    "album": t.get("album"), "track_number": t.get("track_number")}
+            if t.get("thumb"):
+                tags["thumbnails"] = [{"url": t["thumb"], "id": "spotify", "preference": 100}]
+                tags["thumbnail"] = t["thumb"]
+            tags = {k: v for k, v in tags.items() if v}
         try:
-            info = self._ydl_download(opts, t["src"])
+            info = self._ydl_download(opts, t["src"], tags)
         except Exception as e:  # noqa: BLE001
             # cover embedding needs mutagen/AtomicParsley for some formats — retry without it
             if opts["writethumbnail"] and "thumbnail" in str(e).lower():
                 opts["writethumbnail"] = False
                 opts["postprocessors"] = pps[:2]
-                info = self._ydl_download(opts, t["src"])
+                info = self._ydl_download(opts, t["src"], tags)
             else:
                 raise
 
@@ -393,8 +407,10 @@ class Store:
                 job["title"], job["artist"] = t["title"], t["artist"]
 
     @staticmethod
-    def _ydl_download(opts: dict, url: str) -> dict:
+    def _ydl_download(opts: dict, url: str, tags: dict | None = None) -> dict:
         with yt_dlp.YoutubeDL(opts) as ydl:
+            if tags:
+                ydl.add_post_processor(_TagsPP(tags), when="pre_process")
             return ydl.extract_info(url, download=True)
 
     def _run_spotify(self, job: dict) -> None:
@@ -412,13 +428,15 @@ class Store:
             job.update(kind="playlist" if sp["is_list"] else "track", title=sp["title"],
                        artist=sp["artist"] or "Spotify", thumb=sp["image"], folder=str(folder))
             if not job["tracks"]:
-                for it in sp["items"]:
+                for n, it in enumerate(sp["items"], 1):
                     query = f'{it["artist"]} - {it["title"]}'
                     job["tracks"].append({
                         "id": uuid.uuid4().hex[:12], "job": job["id"], "src": f"ytsearch1:{query} audio",
+                        "query": f'{it["artist"].split(",")[0]} {it["title"]}',  # matched on YouTube Music at download
                         "name": safe_name(query), "title": it["title"], "artist": it["artist"],
-                        "album": sp["title"] if sp["kind"] == "album" else None,
-                        "thumb": sp["image"], "duration": it["duration"],
+                        "album": sp["title"] if sp["kind"] == "album" else it.get("album"),
+                        "track_number": n if sp["kind"] == "album" else None,
+                        "thumb": it.get("image") or sp["image"], "duration": it["duration"],
                         "status": "queued", "progress": 0.0, "file": None, "size": None,
                     })
             job["status"] = "downloading"
@@ -447,6 +465,78 @@ def _walk(node, key):
     elif isinstance(node, list):
         for v in node:
             yield from _walk(v, key)
+
+
+if yt_dlp is not None:
+    class _TagsPP(yt_dlp.postprocessor.PostProcessor):
+        """Replaces the video's title/artist/cover with Spotify's before the file is written and tagged."""
+
+        def __init__(self, tags: dict):
+            super().__init__(None)
+            self.tags = tags
+
+        def run(self, info):
+            info.update(self.tags)
+            return [], info
+
+
+UNWANTED = ("live", "cover", "karaoke", "instrumental", "remix", "sped up", "speed up", "slowed", "nightcore", "8d",
+            "reverb", "bass boosted", "acoustic", "piano version", "лайв", "кавер", "минус", "ремикс")
+
+
+def _norm(s: str) -> str:
+    return " ".join(re.findall(r"\w+", (s or "").lower()))
+
+
+def score_match(c: dict, duration: float | None, title: str, artist: str) -> float:
+    """How likely a search result is the same recording Spotify plays (same rules as the iPhone app)."""
+    s = 0.0
+    if duration:
+        d = c.get("duration")
+        if d:
+            diff = abs(d - duration)
+            s += 50 if diff <= 2 else 35 if diff <= 5 else 15 if diff <= 10 else -10 if diff <= 30 else -50
+        else:
+            s -= 5
+    if c.get("music"):
+        s += 15
+    name = f' {_norm(c.get("title", ""))} '
+    wanted = f" {_norm(title)} "
+    s -= 40 * sum(1 for w in UNWANTED if f" {w} " in name and f" {w} " not in wanted)
+    core = _norm(re.split(r" \(| - ", title or "")[0])
+    if core and core in name:
+        s += 20
+    channel = c.get("channel") or ""
+    if channel.endswith(" - Topic"):
+        s += 10
+    first = _norm((artist or "").split(",")[0])
+    if first and (first in _norm(channel) or first in name):
+        s += 10
+    return s
+
+
+def match_youtube(query: str, duration: float | None, title: str, artist: str) -> str | None:
+    """YouTube Music "songs" (official audio) first, regular videos as a fallback; checked by duration and title."""
+    found: dict[str, dict] = {}
+    searches = [(f"https://music.youtube.com/search?q={quote(query)}#songs", True), (f"ytsearch8:{query}", False)]
+    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": "in_playlist",
+                           "playlistend": 8, "skip_download": True}) as ydl:
+        for url, music in searches:
+            try:
+                res = ydl.extract_info(url, download=False) or {}
+            except Exception:  # noqa: BLE001
+                continue
+            for e in (res.get("entries") or [])[:8]:
+                vid = e.get("id")
+                if not vid or vid in found:
+                    continue
+                found[vid] = {"url": f"https://www.youtube.com/watch?v={vid}", "title": e.get("title") or "",
+                              "channel": e.get("channel") or e.get("uploader") or "",
+                              "duration": e.get("duration"), "music": music}
+    if not found:
+        return None
+    best = max(found.values(), key=lambda c: score_match(c, duration, title, artist))
+    return best["url"]
 
 
 def spotify_tracks(url: str) -> dict:

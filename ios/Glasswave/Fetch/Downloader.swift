@@ -20,11 +20,12 @@ enum Downloader {
         }
         try? handle.close()
         if file.extractAudio {
-            let audio = try await extractAudio(from: out)
+            let audio = try await extractAudio(from: out, tags: file.tags)
             try? FileManager.default.removeItem(at: out)
             return (audio, "m4a")
         }
-        if file.remux, let fixed = try? await remux(out, duration: file.duration) {
+        if file.remux || file.tags != nil, file.ext == "m4a",
+           let fixed = try? await remux(out, duration: file.remux ? file.duration : nil, tags: file.tags) {
             try? FileManager.default.removeItem(at: out)
             return (fixed, file.ext)
         }
@@ -33,7 +34,7 @@ enum Downloader {
 
     /// Rewrites a fragmented (DASH) m4a into a regular one without re-encoding.
     /// AVFoundation reads such YouTube files with twice their length; trimming to the real length fixes it.
-    static func remux(_ file: URL, duration: Double?) async throws -> URL {
+    static func remux(_ file: URL, duration: Double?, tags: FileTags? = nil) async throws -> URL {
         let out = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
         let asset = AVURLAsset(url: file)
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
@@ -44,6 +45,7 @@ enum Downloader {
         if let duration, duration > 0 {
             session.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 44100))
         }
+        if let tags { session.metadata = await metadata(tags) }
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             session.exportAsynchronously { cont.resume() }
         }
@@ -55,7 +57,27 @@ enum Downloader {
     }
 
     /// Keeps only the sound of a video file, without re-encoding when possible.
-    static func extractAudio(from video: URL) async throws -> URL {
+    /// iTunes-style tags (title, artist, album, cover) for an m4a export.
+    static func metadata(_ tags: FileTags) async -> [AVMetadataItem] {
+        func item(_ id: AVMetadataIdentifier, _ value: (NSCopying & NSObjectProtocol)?) -> AVMetadataItem? {
+            guard let value else { return nil }
+            let m = AVMutableMetadataItem()
+            m.identifier = id
+            m.value = value
+            m.extendedLanguageTag = "und"
+            return m
+        }
+        var art: Data?
+        if let url = tags.artwork { art = try? await URLSession.shared.data(from: url).0 }
+        return [
+            item(.commonIdentifierTitle, tags.title as NSString),
+            item(.commonIdentifierArtist, tags.artist as NSString),
+            item(.commonIdentifierAlbumName, tags.album.map { $0 as NSString }),
+            item(.commonIdentifierArtwork, art.map { $0 as NSData }),
+        ].compactMap { $0 }
+    }
+
+    static func extractAudio(from video: URL, tags: FileTags? = nil) async throws -> URL {
         let out = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
         let asset = AVURLAsset(url: video)
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
@@ -63,6 +85,7 @@ enum Downloader {
         }
         session.outputURL = out
         session.outputFileType = .m4a
+        if let tags { session.metadata = await metadata(tags) }
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             session.exportAsynchronously { cont.resume() }
         }
