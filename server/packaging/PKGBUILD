@@ -1,11 +1,11 @@
 # Maintainer: you
 pkgname=glasswave
-pkgver=1.1.0
+pkgver=1.1.1
 pkgrel=1
 pkgdesc="Download and play songs and playlists by link — liquid-glass app for desktop and iPhone"
 arch=('any')
 license=('MIT')
-depends=('python' 'yt-dlp' 'ffmpeg' 'curl' 'xdg-utils')
+depends=('python' 'yt-dlp' 'deno' 'ffmpeg' 'curl' 'xdg-utils')
 install=glasswave.install
 optdepends=('chromium: app window (Omarchy ships it)'
             'python-mutagen: embed covers into m4a/opus'

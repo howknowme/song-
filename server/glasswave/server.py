@@ -28,12 +28,30 @@ from pathlib import Path
 from queue import Queue
 from urllib.parse import parse_qs, quote, urlparse
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 try:
     import yt_dlp
 except ImportError:  # pragma: no cover
     yt_dlp = None
+
+
+def js_runtimes() -> dict:
+    """JavaScript runtimes yt-dlp may use. YouTube needs one to unlock its audio formats; yt-dlp only
+    looks for deno unless told otherwise, so offer whatever is installed (deno, node, bun, quickjs)."""
+    found = {}
+    for name, exe in (("deno", "deno"), ("node", "node"), ("bun", "bun"), ("quickjs", "qjs")):
+        path = shutil.which(exe)
+        if path:
+            found[name] = {"path": path}
+    return found
+
+
+def _ydl(opts: dict):
+    """yt_dlp.YoutubeDL with the JS runtime and YouTube challenge solver (fetched from yt-dlp's GitHub
+    if the yt-dlp-ejs package isn't installed) switched on."""
+    base = {"js_runtimes": js_runtimes() or {"deno": {}}, "remote_components": ["ejs:github"]}
+    return yt_dlp.YoutubeDL({**base, **opts})
 
 APP = "glasswave"
 WEB_DIR = Path(__file__).with_name("web")
@@ -87,6 +105,7 @@ class Config:
             "spotdl": True,  # Spotify is handled natively now (song list from Spotify, audio from YouTube)
             "ffmpeg": shutil.which("ffmpeg") is not None,
             "ytdlp": yt_dlp.version.__version__ if yt_dlp else None,
+            "js": next(iter(js_runtimes()), None),
             "version": __version__,
         }
 
@@ -263,7 +282,7 @@ class Store:
     def _run_ytdlp(self, job: dict) -> None:
         if yt_dlp is None:
             raise RuntimeError("Не установлен yt-dlp: sudo pacman -S yt-dlp")
-        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": "in_playlist",
+        with _ydl({"quiet": True, "no_warnings": True, "extract_flat": "in_playlist",
                                "skip_download": True}) as ydl:
             info = ydl.extract_info(job["url"], download=False)
         self._check(job)
@@ -440,7 +459,7 @@ class Store:
 
     @staticmethod
     def _ydl_download(opts: dict, url: str, tags: dict | None = None) -> dict:
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with _ydl(opts) as ydl:
             if tags:
                 ydl.add_post_processor(_TagsPP(tags), when="pre_process")
             return ydl.extract_info(url, download=True)
@@ -551,7 +570,7 @@ def match_youtube(query: str, duration: float | None, title: str, artist: str) -
     """YouTube Music "songs" (official audio) first, regular videos as a fallback; checked by duration and title."""
     found: dict[str, dict] = {}
     searches = [(f"https://music.youtube.com/search?q={quote(query)}#songs", True), (f"ytsearch8:{query}", False)]
-    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": "in_playlist",
+    with _ydl({"quiet": True, "no_warnings": True, "extract_flat": "in_playlist",
                            "playlistend": 8, "skip_download": True}) as ydl:
         for url, music in searches:
             try:
@@ -655,7 +674,7 @@ def find_sources(title: str, artist: str, duration: float | None, query: str) ->
     except Exception:  # noqa: BLE001 — Bandcamp is optional
         pass
     try:
-        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": "in_playlist",
+        with _ydl({"quiet": True, "no_warnings": True, "extract_flat": "in_playlist",
                                "skip_download": True}) as ydl:
             res = ydl.extract_info(f"scsearch10:{first} {title}", download=False) or {}
         for e in res.get("entries") or []:
@@ -733,6 +752,9 @@ def humanize_error(e: Exception) -> str:
         return "Трек защищён DRM — его нельзя скачать."
     if "private" in low:
         return "Это приватное видео или плейлист — откройте к нему доступ по ссылке."
+    if not js_runtimes() and ("javascript" in low or "js runtime" in low or "challenge" in low
+                              or "requested format is not available" in low or "only images are available" in low):
+        return "YouTube не отдаёт звук без JavaScript-движка. Установите его: sudo pacman -S deno"
     if "ffmpeg" in low and "not found" in low:
         return "Не найден ffmpeg: sudo pacman -S ffmpeg"
     if "unable to connect to proxy" in low or "connection" in low and ("refused" in low or "failed" in low) \

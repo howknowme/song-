@@ -766,6 +766,7 @@
     const html = `
       <div class="row"><span>yt-dlp</span>${ok(s.ytdlp, esc(s.ytdlp), "не установлен")}</div>
       <div class="row"><span>ffmpeg</span>${ok(s.ffmpeg, "есть", "не установлен")}</div>
+      <div class="row"><span>JavaScript для YouTube</span>${ok(s.js, esc(s.js), "нет — sudo pacman -S deno")}</div>
       ${s.version ? `<div class="row"><span>Glasswave</span><span class="val">${esc(s.version)}</span></div>` : ""}`;
     if ($("#sysInfo")._html !== html) { $("#sysInfo").innerHTML = html; $("#sysInfo")._html = html; }
   }
