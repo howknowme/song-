@@ -218,9 +218,9 @@ final class NYBranch: NYPiece {
         hasCone = cone
         baseAngle = right ? 0 : .pi
         let s: CGFloat = right ? 1 : -1
-        var bends: [CGFloat] = [-0.16 * s]
+        var bends: [CGFloat] = [-0.06 * s]
         for i in 1..<7 {
-            let bend: CGFloat = 0.035 + CGFloat(i % 3) * 0.01
+            let bend: CGFloat = 0.03 + CGFloat(i % 3) * 0.008
             bends.append(bend * s)
         }
         rest = bends
@@ -267,7 +267,7 @@ final class NYBranch: NYPiece {
     }
 
     override func draw(_ ctx: inout GraphicsContext, time: TimeInterval) {
-        drawFir(&ctx, p, scale: 1.0, even: false)
+        drawFestoon(&ctx, p, scale: 0.95)
         if hasCone, let tip = p.last {
             let d = tip - p[p.count - 2]
             drawOrnament(&ctx, kind: .cone, at: tip + CGPoint(x: 0, y: 1), angle: atan2(d.y, d.x) * 0.15, r: 6.5)
