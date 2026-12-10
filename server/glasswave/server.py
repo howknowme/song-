@@ -594,6 +594,24 @@ def is_same_song(title: str, artist: str, duration: float | None,
 
 
 def _bandcamp_search(query: str) -> list[tuple[str, str]]:
+    """Track results: the site's own search-box API first, the search page as a fallback."""
+    try:
+        req = urllib.request.Request(
+            "https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic",
+            data=json.dumps({"search_text": query, "search_filter": "t", "full_page": False, "fan_id": None}).encode(),
+            headers={"Content-Type": "application/json", "Origin": "https://bandcamp.com", "Referer": "https://bandcamp.com/",
+                     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            results = (json.load(r).get("auto") or {}).get("results") or []
+        found = []
+        for it in results:
+            path = it.get("item_url_path") or ""
+            if it.get("type") == "t" and path:
+                found.append((path if path.startswith("http") else (it.get("item_url_root") or "") + path, it.get("name") or ""))
+        if found:
+            return found
+    except Exception:  # noqa: BLE001 — fall back to the search page
+        pass
     html, _ = _http_get("https://bandcamp.com/search?" + urllib.parse.urlencode({"q": query, "item_type": "t"}))
     out = []
     for block in html.split('class="searchresult')[1:]:

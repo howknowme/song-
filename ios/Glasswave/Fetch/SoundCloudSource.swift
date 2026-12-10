@@ -95,7 +95,7 @@ enum SoundCloudSource {
         guard let obj = try? await api("/search/tracks", ["q": "\(first) \(title)", "limit": "10"]) as? [String: Any],
               let tracks = obj["collection"] as? [[String: Any]] else { return nil }
         for t in tracks {
-            guard (t["policy"] as? String) == "ALLOW", (t["streamable"] as? Bool) != false,
+            guard ["ALLOW", "MONETIZE"].contains(t["policy"] as? String ?? ""), (t["streamable"] as? Bool) != false,
                   let id = t["id"] as? Int else { continue }
             let full = (t["full_duration"] as? Double) ?? (t["duration"] as? Double)
             if let d = t["duration"] as? Double, let full, abs(d - full) > 1000 { continue }  // a snippet

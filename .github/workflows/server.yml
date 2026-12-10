@@ -48,7 +48,16 @@ jobs:
           import yt_dlp
           from glasswave.server import _bandcamp_search, find_sources
           import re, urllib.request, urllib.error
-          for u in ["https://bandcamp.com/search?q=lofi+hip+hop&item_type=t", "https://bandcamp.com/search?q=lofi%20hip%20hop"]:
+          import json
+          try:
+              req = urllib.request.Request("https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic",
+                  data=json.dumps({"search_text": "lofi hip hop", "search_filter": "t", "full_page": False, "fan_id": None}).encode(),
+                  headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
+              with urllib.request.urlopen(req, timeout=20) as r: b = r.read().decode()
+              print("BC api:", b[:700])
+          except Exception as e:
+              print("BC api failed:", e, getattr(e, "read", lambda: b"")()[:300])
+          for u in ["https://bandcamp.com/search?q=lofi+hip+hop&item_type=t"]:
               try:
                   req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"})
                   with urllib.request.urlopen(req, timeout=20) as r: h = r.read().decode("utf-8", "replace")
