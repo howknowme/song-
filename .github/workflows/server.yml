@@ -71,9 +71,21 @@ jobs:
           res = _bandcamp_search("lofi hip hop")
           print("bandcamp search:", len(res), res[:2])
           if res:
-              info = yt_dlp.YoutubeDL({"quiet": True}).extract_info(res[0][0], download=False, process=False)
-              t, a, d = info.get("track") or info.get("title"), info.get("artist"), info.get("duration")
+              from glasswave.server import bandcamp_track
+              bc = bandcamp_track(res[0][0])
+              t, a, d = bc["title"], bc["artist"], bc["duration"]
+              print("stream:", bool(bc["stream"]))
               print("bandcamp track:", a, "-", t, d)
               print("self-match:", find_sources(t, a, d, f"{a} {t}")[:2])
+              import glasswave.server as g, pathlib, threading, tempfile, subprocess
+              st = g.Store.__new__(g.Store); st.cfg = g.Config(); st.lock = threading.RLock(); st._dirty = False
+              st._check = lambda j: None; st.touch = lambda: None
+              folder = pathlib.Path(tempfile.mkdtemp())
+              tr = {"id": "bc1", "src": "x", "query": f"{a} {t}", "name": f"{a} - {t}", "title": t, "artist": a,
+                    "album": "Test", "duration": d, "thumb": None, "progress": 0}
+              st._download_one({"id": "j", "format": "m4a", "tracks": []}, tr, folder, None)
+              print("downloaded from", tr.get("source"), tr["file"], tr["size"])
+              print(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:format_tags=title,artist,album",
+                                    "-of", "compact", tr["file"]], capture_output=True, text=True).stdout)
           print("Forss - Flickermood:", find_sources("Flickermood", "Forss", 213, "Forss Flickermood")[:3])
           PY

@@ -382,7 +382,10 @@ class Store:
         for src, label in sources:
             self._check(job)
             try:
-                info, path = self._download_from(opts, pps, src, tags)
+                real = src
+                if label == "Bandcamp" and "/track/" in src:  # the stream link expires: read it fresh
+                    real = bandcamp_track(src)["stream"] or src
+                info, path = self._download_from(opts, pps, real, tags)
             except Cancelled:
                 raise
             except Exception as e:  # noqa: BLE001 — try the next source
@@ -623,19 +626,30 @@ def _bandcamp_search(query: str) -> list[tuple[str, str]]:
     return out
 
 
+def bandcamp_track(url: str) -> dict:
+    """Title, artist, length and the free 128 kbps MP3 stream from a Bandcamp track page (its data-tralbum)."""
+    page, _ = _http_get(url)
+    m = re.search(r'data-tralbum="([^"]+)"', page)
+    if not m:
+        raise RuntimeError("Bandcamp не отдал данные трека.")
+    data = json.loads(html_lib.unescape(m.group(1)))
+    info = (data.get("trackinfo") or [{}])[0]
+    return {"title": info.get("title") or (data.get("current") or {}).get("title") or "",
+            "artist": info.get("artist") or data.get("artist") or "",
+            "duration": info.get("duration"), "stream": (info.get("file") or {}).get("mp3-128")}
+
+
 def find_sources(title: str, artist: str, duration: float | None, query: str) -> list[tuple[str, str]]:
     """Where to download a Spotify song from, best first: Bandcamp, SoundCloud, then YouTube Music."""
     sources: list[tuple[str, str]] = []
     first = (artist or "").split(",")[0].strip()
     want = _core(title)
-    probe = yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True})
     try:
         for url, heading in _bandcamp_search(f"{first} {title}")[:6]:
             if want and want not in _norm(heading):
                 continue
-            info = probe.extract_info(url, download=False, process=False)
-            if is_same_song(title, artist, duration, info.get("track") or info.get("title") or "",
-                            info.get("artist") or info.get("uploader") or "", info.get("duration")):
+            bc = bandcamp_track(url)
+            if bc["stream"] and is_same_song(title, artist, duration, bc["title"], bc["artist"], bc["duration"]):
                 sources.append((url, "Bandcamp"))
                 break
     except Exception:  # noqa: BLE001 — Bandcamp is optional
