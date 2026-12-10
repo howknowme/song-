@@ -209,7 +209,12 @@ final class NYBranch: NYPiece {
         hasCone = cone
         baseAngle = right ? 0 : .pi
         let s: CGFloat = right ? 1 : -1
-        rest = (0..<7).map { i in s * (i == 0 ? -0.16 : 0.035 + CGFloat(i % 3) * 0.01) }
+        var bends: [CGFloat] = [-0.16 * s]
+        for i in 1..<7 {
+            let bend: CGFloat = 0.035 + CGFloat(i % 3) * 0.01
+            bends.append(bend * s)
+        }
+        rest = bends
         var pts = [base]
         var angle = baseAngle
         for i in 1..<7 {
@@ -270,7 +275,7 @@ final class NYGarland: NYPiece {
     private var hangers: [NYHanger] = []
     private(set) var bar: CGRect = .zero
 
-    init(still: Bool) { super.init(still: still) }
+    override init(still: Bool) { super.init(still: still) }
 
     func layout(bar: CGRect) {
         guard bar != self.bar, bar.width > 0 else { return }
