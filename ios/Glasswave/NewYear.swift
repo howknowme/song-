@@ -345,7 +345,7 @@ final class NYGarland: NYPiece {
 
     override func draw(_ ctx: inout GraphicsContext, time: TimeInterval) {
         guard p.count > 1 else { return }
-        drawFir(&ctx, p, scale: 0.72, even: true)
+        drawFir(&ctx, p, scale: 0.85, even: true)
         for i in stride(from: 1, to: p.count, by: 2) where !pinned.contains(i) {
             let flicker = 0.72 + 0.28 * sin(time * 1.7 + Double(i) * 1.3)
             drawBulb(&ctx, at: p[i] + CGPoint(x: 0, y: 2), tone: bulbTones[(i / 2) % bulbTones.count], glow: flicker)
@@ -551,16 +551,22 @@ private struct NYDecorate: ViewModifier {
         let current = piece ?? makePiece(size: size)
         NYDecorationView(piece: current, kicks: kicks)
             .frame(width: size.width, height: size.height)
-            .alignmentGuide(.top) { $0[.top] + Self.branchBase }
-            .alignmentGuide(.bottom) { $0[.top] + 1 }
-            .alignmentGuide(.leading) { _ in anchorX(size) - inset }
-            .alignmentGuide(.trailing) { _ in anchorX(size) + inset }
-            .alignmentGuide(HorizontalAlignment.center) { _ in anchorX(size) }
+            .offset(offset(size))
             .onAppear { if piece == nil { piece = current } }
     }
 
-    private var inset: CGFloat {
-        switch spot { case .leading(let x), .trailing(let x): return x; case .center: return 0 }
+    /// Moves the canvas from its overlay alignment so the attachment point lands on the view's edge.
+    private func offset(_ size: CGSize) -> CGSize {
+        let ax = anchorX(size)
+        let dx: CGFloat
+        switch spot {
+        case .leading(let inset): dx = inset - ax
+        case .center: dx = size.width / 2 - ax
+        case .trailing(let inset): dx = (size.width - ax) - inset
+        }
+        // Hangers start just above the bottom edge; branches lie on the top edge.
+        let dy = isBranch ? -Self.branchBase : size.height - 1
+        return CGSize(width: dx, height: dy)
     }
 
     /// x of the attachment point inside the canvas.
