@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage(SharedConfig.Key.format, store: SharedConfig.defaults) private var format = "m4a"
     @AppStorage("autoSave") private var autoSave = true
     @AppStorage("downloadOn", store: SharedConfig.defaults) private var downloadOn = PhoneDownloader.Destination.phone.rawValue
+    @AppStorage(NewYear.key) private var newYear = NewYear.inSeason
     @State private var scanning = false
     @State private var confirmWipe = false
     @State private var confirmDisconnect = false
@@ -59,6 +60,15 @@ struct SettingsView: View {
                     Text("Загрузка")
                 } footer: {
                     Text("Готовые песни сразу копируются в iPhone и играют без интернета. AAC — лучший выбор для iPhone: файлы меньше, звук такой же.\n\nСсылки можно отправлять из YouTube, Safari и других приложений: «Поделиться» → Glasswave.")
+                }
+
+                Section {
+                    Toggle("Новогодние игрушки", isOn: $newYear)
+                        .tint(Palette.success)
+                } header: {
+                    Text("Оформление")
+                } footer: {
+                    Text("Игрушки качаются, когда наклоняешь или встряхиваешь iPhone, и вздрагивают от нажатий. Если включено «Уменьшение движения», они висят неподвижно.")
                 }
 
                 Section {

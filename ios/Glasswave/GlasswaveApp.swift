@@ -47,6 +47,7 @@ struct RootView: View {
                 .tabItem { Label("Настройки", systemImage: "gearshape") }
                 .tag(2)
         }
+        .overlay { NYGarlandOverlay(tab: tab) }
         .sheet(isPresented: $player.showFullPlayer) {
             NowPlayingView()
                 .presentationDragIndicator(.hidden)

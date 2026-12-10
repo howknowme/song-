@@ -37,9 +37,13 @@ struct LibraryView: View {
                             Button { player.play(list) } label: {
                                 Label("Слушать", systemImage: "play.fill").frame(maxWidth: .infinity, minHeight: 46)
                             }
+                            .newYear(.ball(.champagne), .leading(30))
+                            .newYear(.icicle, .trailing(34))
                             Button { player.play(list.shuffled()) } label: {
                                 Label("Перемешать", systemImage: "shuffle").frame(maxWidth: .infinity, minHeight: 46)
                             }
+                            .newYear(.branch(right: false), .trailing(10))
+                            .newYear(.star, .leading(36))
                         }
                         .font(.body.weight(.semibold))
                         .buttonStyle(GlassButtonStyle())

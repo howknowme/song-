@@ -20,11 +20,14 @@ struct DownloadView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     linkField
+                        .newYear(.branch(right: false, cone: true), .trailing(16))
+                        .newYear(.ball(.cranberry), .leading(44))
                     if usesComputer {
                         Picker("Формат", selection: $format) {
                             ForEach(AudioFormat.all) { Text($0.label).tag($0.id) }
                         }
                         .pickerStyle(.segmented)
+                        .newYear(.branch(right: true), .leading(8))
                     }
 
                     if server.pendingCount > 0 {
