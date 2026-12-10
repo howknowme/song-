@@ -70,9 +70,13 @@ jobs:
                   print("BC", u, "failed", e)
           res = _bandcamp_search("lofi hip hop")
           print("bandcamp search:", len(res), res[:2])
-          if res:
-              from glasswave.server import bandcamp_track
-              bc = bandcamp_track(res[0][0])
+          from glasswave.server import bandcamp_track
+          try:
+              bc = bandcamp_track(res[0][0]) if res else None
+          except Exception as e:
+              bc = None
+              print("bandcamp track page unavailable here (bot check on datacenter IPs):", e)
+          if bc:
               t, a, d = bc["title"], bc["artist"], bc["duration"]
               print("stream:", bool(bc["stream"]))
               print("bandcamp track:", a, "-", t, d)
