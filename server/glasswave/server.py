@@ -15,6 +15,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -270,6 +271,7 @@ class Store:
                 with self.lock:
                     job["status"] = "cancelled"
             except Exception as e:  # noqa: BLE001 — surface any failure to the UI
+                log_error(job.get("url", ""), e)
                 with self.lock:
                     job["status"] = "error"
                     job["error"] = humanize_error(e)
@@ -330,6 +332,7 @@ class Store:
                 raise
             except Exception as e:  # noqa: BLE001
                 failed += 1
+                log_error(f'{t.get("artist", "")} - {t.get("title", "")}', e)
                 with self.lock:
                     t["status"], t["error"] = "error", humanize_error(e)
             self.touch()
@@ -741,6 +744,11 @@ def spotify_tracks(url: str) -> dict:
     artists = ", ".join(a.get("name", "") for a in entity.get("artists") or []) or clean(entity.get("subtitle"))
     items = [{"title": title, "artist": artists, "duration": (entity.get("duration") or 0) / 1000 or None}] if title else []
     return {"kind": kind, "is_list": False, "title": title, "artist": artists, "image": image, "items": items}
+
+
+def log_error(what: str, e: Exception) -> None:
+    """Raw error to the journal (journalctl --user -u glasswave), the UI shows the friendly one."""
+    print(f"error: {what}: {e.__class__.__name__}: {e}", file=sys.stderr, flush=True)
 
 
 def humanize_error(e: Exception) -> str:
