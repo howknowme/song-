@@ -667,3 +667,4 @@ html:not(.is-local) .only-desktop { display: none !important; }
 .np-next .trk:hover { background: rgba(255,255,255,.06); cursor: pointer; }
 .np-next-title { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin: 4px 2px -12px; }
 .in-playlist .album { visibility: hidden; }
+.origin { color: var(--ink-3); }

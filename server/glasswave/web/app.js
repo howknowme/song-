@@ -354,7 +354,8 @@
     return `<div class="trk ${on ? "playing" : ""}" data-track="${t.id}" role="button" tabindex="0">
       <span class="num">${i + 1}</span>
       <span class="cover">${art(t.thumb)}${eq}</span>
-      <div class="job-meta"><div class="job-title">${esc(t.title)}</div><div class="job-sub">${esc(t.artist || "")}</div></div>
+      <div class="job-meta"><div class="job-title">${esc(t.title)}</div><div class="job-sub">${esc(t.artist || "")}${
+        t.source ? `<span class="origin"> · с ${esc(t.source)}</span>` : ""}</div></div>
       <span class="album only-wide">${esc(t.album || "")}</span>
       <div class="trk-end"><span class="dur">${fmtDur(t.duration)}</span>${action}</div>
     </div>`;

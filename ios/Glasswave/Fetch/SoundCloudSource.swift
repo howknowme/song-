@@ -76,6 +76,28 @@ enum SoundCloudSource {
                                   thumb: artwork(obj) ?? items.first?.thumb, isPlaylist: true, items: items)
     }
 
+    /// Finds this Spotify song on SoundCloud: only full tracks (no Go+ previews) uploaded under the artist's name.
+    static func match(title: String, artist: String, duration: Double?) async -> Int? {
+        let first = artist.components(separatedBy: ",").first ?? artist
+        guard let obj = try? await api("/search/tracks", ["q": "\(first) \(title)", "limit": "10"]) as? [String: Any],
+              let tracks = obj["collection"] as? [[String: Any]] else { return nil }
+        for t in tracks {
+            guard (t["policy"] as? String) == "ALLOW", (t["streamable"] as? Bool) != false,
+                  let id = t["id"] as? Int else { continue }
+            let full = (t["full_duration"] as? Double) ?? (t["duration"] as? Double)
+            if let d = t["duration"] as? Double, let full, abs(d - full) > 1000 { continue }  // a snippet
+            let publisher = t["publisher_metadata"] as? [String: Any]
+            let user = (t["user"] as? [String: Any])?["username"] as? String ?? ""
+            let names = [publisher?["artist"] as? String, user].compactMap { $0 }.filter { !$0.isEmpty }
+            for name in names where SongMatch.isSame(title: title, artist: artist, duration: duration,
+                                                     candTitle: t["title"] as? String ?? "", candArtist: name,
+                                                     candDuration: (t["duration"] as? Double).map { $0 / 1000 }) {
+                return id
+            }
+        }
+        return nil
+    }
+
     private static func makeItem(_ t: [String: Any]) -> ResolvedItem {
         let publisher = t["publisher_metadata"] as? [String: Any]
         let user = (t["user"] as? [String: Any])?["username"] as? String ?? ""

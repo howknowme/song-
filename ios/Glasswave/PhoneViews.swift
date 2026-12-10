@@ -197,7 +197,9 @@ struct PhoneTrackRow: View {
         switch track.status {
         case .queued: return track.item.artist.isEmpty ? "В очереди" : track.item.artist
         case .downloading: return "Скачиваю \(Int(track.progress * 100))%"
-        case .done: return track.item.artist.isEmpty ? "На iPhone" : track.item.artist
+        case .done:
+            let who = track.item.artist.isEmpty ? "На iPhone" : track.item.artist
+            return track.item.origin.map { "\(who) · с \($0)" } ?? who
         case .failed: return track.error ?? "Не получилось"
         case .cancelled: return "Остановлено"
         }

@@ -38,4 +38,21 @@ jobs:
           import json,sys
           for j in json.load(sys.stdin)['jobs']:
               print(j['status'], '|', j['title'], '|', j['artist'], '|', j['error'])
-              for t in j['tracks']: print('   ', t['status'], t['artist'], '-', t['title'], t.get('size'), t.get('error'))"
+              for t in j['tracks']: print('   ', t['status'], t['artist'], '-', t['title'], t.get('size'), t.get('source'), t.get('src'), t.get('error'))"
+
+      - name: Spotify sources (Bandcamp, SoundCloud, YouTube Music)
+        continue-on-error: true
+        working-directory: server
+        run: |
+          python - <<'PY'
+          import yt_dlp
+          from glasswave.server import _bandcamp_search, find_sources
+          res = _bandcamp_search("lofi hip hop")
+          print("bandcamp search:", len(res), res[:2])
+          if res:
+              info = yt_dlp.YoutubeDL({"quiet": True}).extract_info(res[0][0], download=False, process=False)
+              t, a, d = info.get("track") or info.get("title"), info.get("artist"), info.get("duration")
+              print("bandcamp track:", a, "-", t, d)
+              print("self-match:", find_sources(t, a, d, f"{a} {t}")[:2])
+          print("Forss - Flickermood:", find_sources("Flickermood", "Forss", 213, "Forss Flickermood")[:3])
+          PY

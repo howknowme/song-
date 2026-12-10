@@ -6,6 +6,7 @@ and serves the glass UI to the desktop window and to iPhone over Wi-Fi.
 from __future__ import annotations
 
 import argparse
+import html as html_lib
 import json
 import re
 import mimetypes
@@ -17,6 +18,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 import uuid
 import zipfile
@@ -363,37 +365,43 @@ class Store:
         with self.lock:
             t["status"], t["progress"], t["error"] = "downloading", 0.0, None
         tags = None
+        sources = [(t["src"], t.get("source"))]
         if t.get("query"):  # a Spotify song: find the same recording, keep Spotify's tags and cover
             if not t.get("matched"):
-                url = match_youtube(t["query"], t.get("duration"), t["title"], t["artist"])
-                if not url:
-                    raise RuntimeError("Не нашёл эту песню на YouTube Music.")
-                with self.lock:
-                    t["src"], t["matched"] = url, True
+                sources = find_sources(t["title"], t["artist"], t.get("duration"), t["query"])
+                if not sources:
+                    raise RuntimeError("Не нашёл эту песню ни на Bandcamp, ни на SoundCloud, ни на YouTube Music.")
             tags = {"title": t["title"], "track": t["title"], "artist": t["artist"], "creator": t["artist"],
                     "album": t.get("album"), "track_number": t.get("track_number")}
             if t.get("thumb"):
                 tags["thumbnails"] = [{"url": t["thumb"], "id": "spotify", "preference": 100}]
                 tags["thumbnail"] = t["thumb"]
             tags = {k: v for k, v in tags.items() if v}
-        try:
-            info = self._ydl_download(opts, t["src"], tags)
-        except Exception as e:  # noqa: BLE001
-            # cover embedding needs mutagen/AtomicParsley for some formats — retry without it
-            if opts["writethumbnail"] and "thumbnail" in str(e).lower():
-                opts["writethumbnail"] = False
-                opts["postprocessors"] = pps[:2]
-                info = self._ydl_download(opts, t["src"], tags)
-            else:
-                raise
 
-        if info.get("entries"):  # search results and some extractors wrap the single track
-            info = next((e for e in info["entries"] if e), info)
-        path = None
-        for rd in info.get("requested_downloads") or []:
-            path = rd.get("filepath") or path
-        if not path or not Path(path).exists():
-            raise RuntimeError("Файл не появился после конвертации — проверьте, что установлен ffmpeg.")
+        path, info, last_error = None, {}, None
+        for src, label in sources:
+            self._check(job)
+            try:
+                info, path = self._download_from(opts, pps, src, tags)
+            except Cancelled:
+                raise
+            except Exception as e:  # noqa: BLE001 — try the next source
+                last_error = e
+                continue
+            # a Spotify song must have Spotify's length: catches 30-second previews and other versions
+            got = media_duration(path) if t.get("query") and t.get("duration") else None
+            if got and abs(got - t["duration"]) > 6:
+                Path(path).unlink(missing_ok=True)
+                last_error = RuntimeError(f"Нашлась только другая версия песни ({int(got)} с вместо {int(t['duration'])} с).")
+                path = None
+                continue
+            with self.lock:
+                t["src"], t["source"] = src, label
+                if t.get("query"):
+                    t["matched"] = True
+            break
+        if not path:
+            raise last_error or RuntimeError("Не удалось скачать песню.")
         with self.lock:
             t.update({"status": "done", "progress": 1.0, "file": path, "size": Path(path).stat().st_size, "speed": None})
             if not t.get("name"):  # Spotify tracks keep Spotify's names and cover
@@ -405,6 +413,27 @@ class Store:
                 })
             if single_info is not None:
                 job["title"], job["artist"] = t["title"], t["artist"]
+
+    def _download_from(self, opts: dict, pps: list, src: str, tags: dict | None) -> tuple[dict, str]:
+        opts = dict(opts)
+        try:
+            info = self._ydl_download(opts, src, tags)
+        except Exception as e:  # noqa: BLE001
+            # cover embedding needs mutagen/AtomicParsley for some formats — retry without it
+            if opts["writethumbnail"] and "thumbnail" in str(e).lower():
+                opts["writethumbnail"] = False
+                opts["postprocessors"] = pps[:2]
+                info = self._ydl_download(opts, src, tags)
+            else:
+                raise
+        if info.get("entries"):  # search results and some extractors wrap the single track
+            info = next((e for e in info["entries"] if e), info)
+        path = None
+        for rd in info.get("requested_downloads") or []:
+            path = rd.get("filepath") or path
+        if not path or not Path(path).exists():
+            raise RuntimeError("Файл не появился после конвертации — проверьте, что установлен ffmpeg.")
+        return info, path
 
     @staticmethod
     def _ydl_download(opts: dict, url: str, tags: dict | None = None) -> dict:
@@ -515,7 +544,7 @@ def score_match(c: dict, duration: float | None, title: str, artist: str) -> flo
     return s
 
 
-def match_youtube(query: str, duration: float | None, title: str, artist: str) -> str | None:
+def match_youtube(query: str, duration: float | None, title: str, artist: str) -> list[str]:
     """YouTube Music "songs" (official audio) first, regular videos as a fallback; checked by duration and title."""
     found: dict[str, dict] = {}
     searches = [(f"https://music.youtube.com/search?q={quote(query)}#songs", True), (f"ytsearch8:{query}", False)]
@@ -533,10 +562,96 @@ def match_youtube(query: str, duration: float | None, title: str, artist: str) -
                 found[vid] = {"url": f"https://www.youtube.com/watch?v={vid}", "title": e.get("title") or "",
                               "channel": e.get("channel") or e.get("uploader") or "",
                               "duration": e.get("duration"), "music": music}
-    if not found:
+    ranked = sorted(found.values(), key=lambda c: -score_match(c, duration, title, artist))
+    return [c["url"] for c in ranked[:3]]
+
+
+STRICT_UNWANTED = UNWANTED + ("edit", "extended")
+
+
+def _core(title: str) -> str:
+    return _norm(re.split(r" \(| \[| - | – | feat\.| ft\.", title or "", maxsplit=1, flags=re.I)[0])
+
+
+def is_same_song(title: str, artist: str, duration: float | None,
+                 c_title: str, c_artist: str, c_duration: float | None) -> bool:
+    """Strict check for Bandcamp/SoundCloud results: same length (±3 s), same artist, same title, no other version."""
+    if not duration or not c_duration or abs(c_duration - duration) > 3:
+        return False
+    wanted_artists = [_norm(a) for a in re.split(r"[,&]", artist or "") if _norm(a)]
+    have = _norm(c_artist)
+    if not have or not any(a in have or have in a for a in wanted_artists):
+        return False
+    name = c_title or ""
+    head, sep, tail = name.partition(" - ")  # SoundCloud: "Artist - Song"
+    if sep and any(a in _norm(head) for a in wanted_artists):
+        name = tail
+    want = _core(title)
+    if not want or not (_core(name) == want or _norm(name) == want or _norm(name).startswith(want + " ")):
+        return False
+    padded, wanted = f" {_norm(name)} ", f" {_norm(title)} "
+    return not any(f" {w} " in padded and f" {w} " not in wanted for w in STRICT_UNWANTED)
+
+
+def _bandcamp_search(query: str) -> list[tuple[str, str]]:
+    html, _ = _http_get("https://bandcamp.com/search?" + urllib.parse.urlencode({"q": query, "item_type": "t"}))
+    out = []
+    for block in html.split('class="searchresult')[1:]:
+        head = re.search(r'class="heading">\s*<a[^>]*>([\s\S]*?)</a>', block)
+        link = re.search(r'class="itemurl">\s*<a[^>]*>([^<]+)</a>', block) or \
+            re.search(r'class="heading">\s*<a href="([^"?]+)', block)
+        if link and "/track/" in link.group(1):
+            out.append((html_lib.unescape(link.group(1)).strip(), html_lib.unescape(head.group(1) if head else "").strip()))
+    return out
+
+
+def find_sources(title: str, artist: str, duration: float | None, query: str) -> list[tuple[str, str]]:
+    """Where to download a Spotify song from, best first: Bandcamp, SoundCloud, then YouTube Music."""
+    sources: list[tuple[str, str]] = []
+    first = (artist or "").split(",")[0].strip()
+    want = _core(title)
+    probe = yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True})
+    try:
+        for url, heading in _bandcamp_search(f"{first} {title}")[:6]:
+            if want and want not in _norm(heading):
+                continue
+            info = probe.extract_info(url, download=False, process=False)
+            if is_same_song(title, artist, duration, info.get("track") or info.get("title") or "",
+                            info.get("artist") or info.get("uploader") or "", info.get("duration")):
+                sources.append((url, "Bandcamp"))
+                break
+    except Exception:  # noqa: BLE001 — Bandcamp is optional
+        pass
+    try:
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": "in_playlist",
+                               "skip_download": True}) as ydl:
+            res = ydl.extract_info(f"scsearch10:{first} {title}", download=False) or {}
+        for e in res.get("entries") or []:
+            if not e:
+                continue
+            names = [n for n in (e.get("artist"), e.get("uploader")) if n]
+            if any(is_same_song(title, artist, duration, e.get("title") or "", n, e.get("duration")) for n in names):
+                sources.append((e.get("webpage_url") or e.get("url"), "SoundCloud"))
+                if len([s for s in sources if s[1] == "SoundCloud"]) >= 2:
+                    break
+    except Exception:  # noqa: BLE001 — SoundCloud is optional
+        pass
+    try:
+        sources += [(u, "YouTube Music") for u in match_youtube(query, duration, title, artist)]
+    except Exception:  # noqa: BLE001
+        pass
+    return sources
+
+
+def media_duration(path: str) -> float | None:
+    if not shutil.which("ffprobe"):
         return None
-    best = max(found.values(), key=lambda c: score_match(c, duration, title, artist))
-    return best["url"]
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                             capture_output=True, text=True, timeout=30).stdout.strip()
+        return float(out) if out else None
+    except (ValueError, subprocess.SubprocessError, OSError):
+        return None
 
 
 def spotify_tracks(url: str) -> dict:

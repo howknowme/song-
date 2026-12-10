@@ -16,6 +16,8 @@ struct ResolvedItem: Codable, Hashable, Sendable {
     var thumb: String?
     var album: String?
     var source: Source
+    /// Where a Spotify song was actually downloaded from (Bandcamp, SoundCloud, YouTube Music).
+    var origin: String? = nil
 }
 
 struct ResolvedCollection: Sendable {
@@ -94,6 +96,28 @@ enum Resolver {
         case .soundcloud(let id):
             return try await SoundCloudSource.audio(trackID: id, item: item)
         case .search(let query):
+            let tags = FileTags(title: item.title, artist: item.artist, album: item.album,
+                                artwork: item.thumb.flatMap(URL.init(string:)))
+            // 1. Bandcamp: the artist's own upload
+            if let bc = await BandcampSource.match(title: item.title, artist: item.artist, duration: item.duration),
+               let stream = bc.stream {
+                var file = AudioFile(url: stream, ext: "mp3")
+                file.tags = tags
+                var refined = item
+                refined.origin = "Bandcamp"
+                return (file, refined)
+            }
+            // 2. SoundCloud: a full track under the artist's name
+            if let id = await SoundCloudSource.match(title: item.title, artist: item.artist, duration: item.duration),
+               let found = try? await SoundCloudSource.audio(trackID: id, item: item) {
+                var tagged = found.0
+                tagged.tags = tags
+                var refined = item
+                refined.source = .soundcloud(id)
+                refined.origin = "SoundCloud"
+                return (tagged, refined)
+            }
+            // 3. YouTube Music: the official audio with the same length
             let hits = try await YouTubeSource.candidates(query, duration: item.duration, title: item.title, artist: item.artist)
             guard !hits.isEmpty else { throw FetchError.message("Не нашёл эту песню на YouTube Music.") }
             var lastError: Error?
@@ -102,8 +126,8 @@ enum Resolver {
                 refined.source = .youtube(hit)
                 do {
                     var (file, _) = try await YouTubeSource.audio(videoID: hit, item: refined, keepMetadata: true)
-                    file.tags = FileTags(title: item.title, artist: item.artist, album: item.album,
-                                         artwork: item.thumb.flatMap(URL.init(string:)))
+                    file.tags = tags
+                    refined.origin = "YouTube Music"
                     return (file, refined)  // keep Spotify's names and duration
                 } catch {
                     lastError = error
