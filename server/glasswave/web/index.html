@@ -57,7 +57,7 @@
     <h4 class="side-title" id="sidePlTitle" hidden>Плейлисты</h4>
     <div class="side-pls" id="sidePls"></div>
     <div class="side-foot">
-      <button class="side-pair" id="pairBtn3">
+      <button class="side-pair" id="pairBtn3" data-ny="branch">
         <svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.6"/><path d="M10.5 18.5h3"/></svg>
         <span>Подключить iPhone</span>
       </button>
@@ -70,10 +70,10 @@
     <section class="view is-active" id="view-get" aria-labelledby="t-get">
       <header class="titlebar">
         <h1 id="t-get">Скачать</h1>
-        <button class="glass orb only-narrow" id="pairBtn" aria-label="Подключить iPhone" title="Подключить iPhone">
+        <button class="glass orb only-narrow" id="pairBtn" data-ny="star" aria-label="Подключить iPhone" title="Подключить iPhone">
           <svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.6"/><path d="M10.5 18.5h3"/></svg>
         </button>
-        <button class="act only-wide" id="clearDone" hidden>Очистить готовые</button>
+        <button class="act only-wide" id="clearDone" data-ny="branch-r" hidden>Очистить готовые</button>
       </header>
 
       <form class="glass dropbar" id="addForm" autocomplete="off">
@@ -83,13 +83,13 @@
         <label class="sr" for="urlInput">Ссылка на трек или плейлист</label>
         <input id="urlInput" name="url" type="url" inputmode="url" enterkeyhint="go"
                placeholder="Ссылка на трек, альбом или плейлист" spellcheck="false" autocapitalize="off">
-        <button type="button" class="chip" id="pasteBtn">Вставить</button>
-        <button type="submit" class="go" id="goBtn" aria-label="Скачать">
+        <button type="button" class="chip" id="pasteBtn" data-ny="branch-r">Вставить</button>
+        <button type="submit" class="go" id="goBtn" data-ny="ball" aria-label="Скачать">
           <svg viewBox="0 0 24 24"><path d="M12 4v12"/><path d="m6.5 11 5.5 5.5 5.5-5.5"/><path d="M5 20h14"/></svg>
         </button>
       </form>
 
-      <div class="glass segmented" role="radiogroup" aria-label="Формат" id="formatSeg"></div>
+      <div class="glass segmented" role="radiogroup" aria-label="Формат" id="formatSeg" data-ny="branch"></div>
       <p class="hint" id="addHint">YouTube, YouTube Music, Spotify, SoundCloud, Bandcamp, VK и сотни других сайтов.
         <span class="only-wide">Нажмите <kbd>Ctrl V</kbd> в любом месте окна или перетащите ссылку сюда.</span></p>
 
@@ -112,9 +112,9 @@
           <p class="subtitle" id="libSub"></p>
         </div>
         <div class="title-actions" id="libActions">
-          <button class="act tint" id="playAll"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" class="fill"/></svg>Слушать</button>
-          <button class="act" id="shuffleAll"><svg viewBox="0 0 24 24"><path d="M3.5 7h3.2c2 0 3.2 1 4.3 2.7l2 3.3c1.1 1.7 2.3 2.7 4.3 2.7h3.2"/><path d="M3.5 16.7h3.2c1.4 0 2.4-.5 3.2-1.4M14.4 8.4c.8-.9 1.8-1.4 3.1-1.4h3"/><path d="m18 4.5 2.5 2.5-2.5 2.5M18 13.2l2.5 2.5-2.5 2.5"/></svg>Перемешать</button>
-          <button class="act only-desktop" id="openFolder" hidden><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>Папка</button>
+          <button class="act tint" id="playAll" data-ny="ball icicle"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" class="fill"/></svg>Слушать</button>
+          <button class="act" id="shuffleAll" data-ny="branch"><svg viewBox="0 0 24 24"><path d="M3.5 7h3.2c2 0 3.2 1 4.3 2.7l2 3.3c1.1 1.7 2.3 2.7 4.3 2.7h3.2"/><path d="M3.5 16.7h3.2c1.4 0 2.4-.5 3.2-1.4M14.4 8.4c.8-.9 1.8-1.4 3.1-1.4h3"/><path d="m18 4.5 2.5 2.5-2.5 2.5M18 13.2l2.5 2.5-2.5 2.5"/></svg>Перемешать</button>
+          <button class="act only-desktop" id="openFolder" data-ny="cone" hidden><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>Папка</button>
         </div>
       </header>
       <div class="glass search">
@@ -163,6 +163,19 @@
             </label>
           </div>
           <p class="group-note">Число одновременных загрузок применится после перезапуска.</p>
+
+          <h3 class="group-title">Оформление</h3>
+          <div class="glass group">
+            <label class="row">
+              <span>Новогодние игрушки</span>
+              <input type="checkbox" class="switch" id="nyOn">
+            </label>
+            <label class="row">
+              <span>Звон стекла</span>
+              <input type="checkbox" class="switch" id="nyBell">
+            </label>
+          </div>
+          <p class="group-note">Игрушки можно схватить и раскачать. Если включено «Уменьшение движения», они висят неподвижно.</p>
 
           <h3 class="group-title">iPhone</h3>
           <div class="glass group">
@@ -310,5 +323,6 @@
 <div class="toast glass" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="/app.js"></script>
+<script src="/newyear.js"></script>
 </body>
 </html>
