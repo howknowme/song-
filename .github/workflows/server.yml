@@ -47,6 +47,18 @@ jobs:
           python - <<'PY'
           import yt_dlp
           from glasswave.server import _bandcamp_search, find_sources
+          import re, urllib.request, urllib.error
+          for u in ["https://bandcamp.com/search?q=lofi+hip+hop&item_type=t", "https://bandcamp.com/search?q=lofi%20hip%20hop"]:
+              try:
+                  req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"})
+                  with urllib.request.urlopen(req, timeout=20) as r: h = r.read().decode("utf-8", "replace")
+                  print("BC", u, len(h), "searchresult:", h.count("searchresult"), "itemurl:", h.count("itemurl"), "/track/:", h.count("/track/"))
+                  i = h.find("searchresult")
+                  print("BC snippet:", re.sub(r"\s+", " ", h[i-200:i+1500]) if i >= 0 else re.sub(r"\s+", " ", h[:1500]))
+              except urllib.error.HTTPError as e:
+                  print("BC", u, "HTTP", e.code, e.read()[:500])
+              except Exception as e:
+                  print("BC", u, "failed", e)
           res = _bandcamp_search("lofi hip hop")
           print("bandcamp search:", len(res), res[:2])
           if res:

@@ -76,6 +76,19 @@ enum SoundCloudSource {
                                   thumb: artwork(obj) ?? items.first?.thumb, isPlaylist: true, items: items)
     }
 
+    /// CI diagnostics: the first search results with the fields the match looks at.
+    static func debugSearch(_ q: String) async throws -> String {
+        let obj = try await api("/search/tracks", ["q": q, "limit": "5"])
+        guard let tracks = (obj as? [String: Any])?["collection"] as? [[String: Any]] else {
+            return "no collection: \(String(describing: obj).prefix(300))"
+        }
+        return tracks.map { t in
+            let user = (t["user"] as? [String: Any])?["username"] ?? "-"
+            let pub = (t["publisher_metadata"] as? [String: Any])?["artist"] ?? "-"
+            return "\(t["id"] ?? "-") '\(t["title"] ?? "-")' user=\(user) pub=\(pub) dur=\(t["duration"] ?? "-") full=\(t["full_duration"] ?? "-") policy=\(t["policy"] ?? "-") streamable=\(t["streamable"] ?? "-")"
+        }.joined(separator: " | ")
+    }
+
     /// Finds this Spotify song on SoundCloud: only full tracks (no Go+ previews) uploaded under the artist's name.
     static func match(title: String, artist: String, duration: Double?) async -> Int? {
         let first = artist.components(separatedBy: ",").first ?? artist

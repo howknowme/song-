@@ -64,6 +64,10 @@ func diagnostics() async {
         }
     } catch { print("bandcamp failed: \(error)") }
     // SoundCloud: find a known track by artist, title and length
+    do {
+        let raw = try await SoundCloudSource.debugSearch("Forss Flickermood")
+        print("soundcloud search raw: \(raw)")
+    } catch { print("soundcloud search failed: \(error)") }
     let sc = await SoundCloudSource.match(title: "Flickermood", artist: "Forss", duration: 213)
     print("soundcloud match Forss — Flickermood: \(sc.map(String.init) ?? "none") (expected 293)")
 
