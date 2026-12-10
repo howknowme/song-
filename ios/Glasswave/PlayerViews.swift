@@ -62,6 +62,7 @@ struct NowPlayingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scrubbing = false
     @State private var scrubTime: Double = 0
+    @State private var pendingSeek: Task<Void, Never>?
 
     var body: some View {
         GeometryReader { geo in
@@ -122,11 +123,21 @@ struct NowPlayingView: View {
         let shown = scrubbing ? scrubTime : player.time
         let total = max(player.duration, 1)
         return VStack(spacing: 6) {
-            Slider(value: Binding(get: { shown }, set: { scrubTime = $0 }), in: 0...total) { editing in
-                if editing {
-                    scrubTime = player.time
-                    scrubbing = true
-                } else {
+            // Seeks when the drag ends, and also shortly after the last change: on some iOS versions the
+            // slider doesn't report the end of a drag (or a tap on the track) at all.
+            Slider(value: Binding(get: { shown }, set: { value in
+                scrubTime = value
+                scrubbing = true
+                pendingSeek?.cancel()
+                pendingSeek = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled else { return }
+                    player.seek(to: value)
+                    scrubbing = false
+                }
+            }), in: 0...total) { editing in
+                if !editing, scrubbing {
+                    pendingSeek?.cancel()
                     player.seek(to: scrubTime)
                     scrubbing = false
                 }

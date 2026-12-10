@@ -1,6 +1,6 @@
 # Maintainer: you
 pkgname=glasswave
-pkgver=1.1.1
+pkgver=1.1.2
 pkgrel=1
 pkgdesc="Download and play songs and playlists by link — liquid-glass app for desktop and iPhone"
 arch=('any')

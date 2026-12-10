@@ -45,6 +45,9 @@ sudo pacman -S --needed python-mutagen qrencode   # обложки в файла
 systemctl --user enable --now glasswave           # сервер в фоне, чтобы iPhone подключался всегда
 ```
 
+Если включён брандмауэр ufw (в Omarchy он включён), установка сама открывает порт 8765 для домашней сети,
+иначе iPhone не увидит компьютер. Вручную: `sudo ufw allow from 192.168.0.0/16 to any port 8765 proto tcp`.
+
 Запуск: **Super + Space → Glasswave**. Повторный запуск не открывает второе окно, а переключает на уже открытое.
 Окно — это Chromium в режиме приложения (в Omarchy он уже есть) со своим отдельным профилем.
 

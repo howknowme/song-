@@ -29,7 +29,7 @@ from pathlib import Path
 from queue import Queue
 from urllib.parse import parse_qs, quote, urlparse
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 
 try:
     import yt_dlp

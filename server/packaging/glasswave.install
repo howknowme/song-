@@ -1,9 +1,31 @@
+# Omarchy turns on the ufw firewall, which blocks incoming connections: without a rule the iPhone
+# can't reach the server, so syncing songs from the computer fails. Allow the port from the home
+# network only (private address ranges), never from the internet.
+_open_firewall() {
+  command -v ufw >/dev/null 2>&1 || return 0
+  ufw status 2>/dev/null | grep -q "Status: active" || return 0
+  for net in 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12; do
+    ufw allow from "$net" to any port 8765 proto tcp comment "Glasswave (iPhone)" >/dev/null 2>&1
+  done
+  echo ":: Брандмауэр ufw: порт 8765 открыт для домашней сети, чтобы iPhone видел компьютер."
+}
+
 post_install() {
+  _open_firewall
   echo ":: Glasswave установлен. Запустите его из меню приложений (Super + Space → Glasswave)."
   echo ":: Чтобы сервер работал в фоне и iPhone мог качать через компьютер:"
   echo "     systemctl --user enable --now glasswave"
 }
+
 post_upgrade() {
+  _open_firewall
   echo ":: Перезапустите сервер, чтобы применить обновление:"
   echo "     systemctl --user restart glasswave   (или закройте и откройте Glasswave)"
+}
+
+post_remove() {
+  command -v ufw >/dev/null 2>&1 || return 0
+  for net in 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12; do
+    ufw delete allow from "$net" to any port 8765 proto tcp >/dev/null 2>&1
+  done
 }
